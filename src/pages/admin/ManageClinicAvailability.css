@@ -1,0 +1,425 @@
+.clinic-policy-page {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  color: var(--ccars-ink);
+  font-family: inherit;
+}
+
+.clinic-policy-standalone {
+  min-height: 100vh;
+  padding: clamp(18px, 3vw, 34px);
+  background: var(--ccars-canvas);
+}
+
+.clinic-policy-page .dashboard-header {
+  margin-bottom: 18px;
+}
+
+.clinic-policy-page .dashboard-header h1 {
+  color: var(--ccars-ink);
+  font-size: 1.7rem;
+  letter-spacing: -.025em;
+}
+
+.clinic-policy-page .dashboard-header p,
+.clinic-policy-section-heading p {
+  max-width: 72ch;
+  color: var(--ccars-muted);
+  line-height: 1.55;
+}
+
+.clinic-policy-page .section-card,
+.clinic-policy-page .form-card {
+  min-width: 0;
+  padding: clamp(16px, 2.5vw, 24px);
+  border: 1px solid var(--ccars-line);
+  border-radius: var(--ccars-radius);
+  background: var(--ccars-surface);
+  box-shadow: var(--ccars-shadow);
+}
+
+.clinic-policy-page .section-card + .section-card {
+  margin-top: 16px;
+}
+
+.clinic-policy-page .section-card h2,
+.clinic-policy-page .section-card h3 {
+  color: var(--ccars-ink);
+}
+
+.clinic-policy-page .alert {
+  margin: 0 0 16px;
+  padding: 11px 14px;
+  border: 1px solid;
+  border-radius: 9px;
+  line-height: 1.45;
+}
+
+.clinic-policy-page .alert-error {
+  border-color: #efc5c8;
+  background: #ffebec;
+  color: #8f3039;
+}
+
+.clinic-policy-page .alert-success {
+  border-color: #b9dfcd;
+  background: #e6f4ec;
+  color: #176746;
+}
+
+.clinic-policy-page .appointment-form {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.clinic-policy-page .form-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.clinic-policy-page .form-group > label,
+.clinic-policy-page .appointment-form > label {
+  color: #405a64;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.clinic-policy-page .section-card input:not([type="checkbox"]),
+.clinic-policy-page .section-card select,
+.clinic-policy-page .section-card textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid #bdced1;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ccars-ink);
+}
+
+.clinic-policy-page .section-card textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.clinic-policy-page .section-card input:focus,
+.clinic-policy-page .section-card select:focus,
+.clinic-policy-page .section-card textarea:focus {
+  outline: 0;
+  border-color: var(--ccars-brand);
+  box-shadow: 0 0 0 3px rgba(17, 124, 120, .14);
+}
+
+.clinic-policy-page .section-card input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ccars-brand);
+  flex: 0 0 auto;
+}
+
+.clinic-policy-page .section-card button {
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid var(--ccars-line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ccars-ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clinic-policy-page .section-card button[type="submit"] {
+  border-color: var(--ccars-brand);
+  background: var(--ccars-brand);
+  color: #fff;
+}
+
+.clinic-policy-page .section-card button:hover:not(:disabled) {
+  border-color: #b6d8d5;
+  background: #f1f8f7;
+}
+
+.clinic-policy-page .section-card button[type="submit"]:hover:not(:disabled) {
+  border-color: var(--ccars-brand-strong);
+  background: var(--ccars-brand-strong);
+}
+
+.clinic-policy-page .section-card button:disabled {
+  cursor: not-allowed;
+  opacity: .62;
+}
+
+.clinic-policy-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+
+.clinic-policy-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid var(--ccars-line);
+  border-radius: 9px;
+  background: var(--ccars-surface);
+  color: var(--ccars-brand-strong);
+  font-size: .875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color .16s ease, border-color .16s ease;
+}
+
+.clinic-policy-nav a:hover {
+  border-color: #b6d8d5;
+  background: var(--ccars-brand-soft);
+}
+
+.clinic-policy-nav a:focus-visible {
+  outline: 3px solid rgba(17, 124, 120, .42);
+  outline-offset: 2px;
+}
+
+.clinic-policy-section {
+  scroll-margin-top: 20px;
+}
+
+.clinic-policy-section-heading {
+  margin-bottom: 14px;
+}
+
+.clinic-policy-section-heading h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.4;
+}
+
+.clinic-policy-section-heading p {
+  margin: 5px 0 0;
+}
+
+.clinic-hours-row {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) repeat(2, minmax(130px, .8fr)) minmax(82px, .6fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--ccars-line);
+}
+
+.clinic-hours-day {
+  padding-bottom: 10px;
+  color: var(--ccars-ink);
+}
+
+.clinic-hours-row > label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  color: #405a64;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.clinic-hours-row > label.clinic-hours-closed {
+  min-height: 42px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 1px;
+}
+
+.clinic-hours-row > label input[type="checkbox"],
+.clinic-policy-page .policy-grid input[type="checkbox"],
+.clinical-permission-toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ccars-brand);
+}
+
+.clinic-hours-row button {
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid var(--ccars-brand);
+  border-radius: 9px;
+  background: var(--ccars-brand);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clinic-hours-row button:hover:not(:disabled) {
+  border-color: var(--ccars-brand-strong);
+  background: var(--ccars-brand-strong);
+}
+
+.clinic-policy-page .policy-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 14px;
+}
+
+.clinic-policy-page .policy-grid > label:has(input[type="checkbox"]) {
+  display: flex;
+  min-height: 42px;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  color: #405a64;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.clinic-policy-page .policy-grid .form-group:has(textarea),
+.clinic-policy-page .policy-grid > button {
+  grid-column: 1 / -1;
+}
+
+.clinic-policy-page .policy-grid > button {
+  justify-self: start;
+}
+
+.clinic-policy-page .policy-grid > p {
+  align-self: center;
+  margin: 0;
+  color: var(--ccars-muted);
+  font-size: .875rem;
+}
+
+.clinical-permission-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.clinical-permission-card {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--ccars-line);
+  border-radius: 10px;
+}
+
+.clinical-permission-card legend {
+  padding: 0 5px;
+  color: var(--ccars-ink);
+  font-weight: 700;
+}
+
+.clinical-permission-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+  color: #405a64;
+  font-size: .9rem;
+}
+
+.clinical-permission-reason {
+  display: grid;
+  gap: 6px;
+  color: #405a64;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.clinical-permission-card > button {
+  justify-self: start;
+}
+
+.clinical-permission-meta,
+.clinic-policy-empty {
+  color: var(--ccars-muted);
+  line-height: 1.5;
+}
+
+.schedule-exception-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--ccars-line);
+}
+
+.schedule-exception-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.schedule-exception-item > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.schedule-exception-item p {
+  margin-top: 4px;
+  color: var(--ccars-muted);
+  line-height: 1.5;
+}
+
+@media (max-width: 760px) {
+  .clinic-hours-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .clinic-hours-day {
+    grid-column: 1 / -1;
+    padding-bottom: 0;
+  }
+
+  .clinic-hours-closed {
+    align-self: center;
+  }
+
+  .clinic-hours-row > button {
+    justify-self: end;
+  }
+
+  .clinical-permission-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 520px) {
+  .clinic-policy-page .dashboard-header h1 {
+    font-size: 1.45rem;
+  }
+
+  .clinic-policy-nav {
+    gap: 6px;
+  }
+
+  .clinic-policy-nav a {
+    min-height: 36px;
+    padding: 6px 9px;
+    font-size: .82rem;
+  }
+
+  .clinic-policy-page .policy-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .clinic-policy-page .policy-grid .form-group:has(textarea),
+  .clinic-policy-page .policy-grid > button {
+    grid-column: auto;
+  }
+
+  .schedule-exception-item {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+}

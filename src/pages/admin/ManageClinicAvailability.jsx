@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
+import './ManageClinicAvailability.css';
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const blankException = { kind: 'break', staff_id: 'self', start_date: '', end_date: '', all_day: false, start_time: '', end_time: '', reason: '' };
@@ -193,10 +194,22 @@ export default function ManageClinicAvailability() {
         } catch (reason) { setError(reason.message); }
     };
 
-    return <div className="dashboard-container">
-        <div className="dashboard-header"><h1>Clinic Availability</h1><p>Set weekly hours and record breaks, leave, closures, or other unavailable periods.</p></div>
+    return <div className={`dashboard-container clinic-policy-page ${user?.role === 'super_admin' ? 'clinic-policy-standalone' : ''}`}>
+        <header className="dashboard-header">
+            <h1>Clinic policy and permissions</h1>
+            <p>Set clinic hours, booking rules, consent requirements, and staff access in one place.</p>
+        </header>
         {error && <p className="alert alert-error" role="alert">{error}</p>}
         {message && <p className="alert alert-success" role="status">{message}</p>}
+        <nav className="clinic-policy-nav" aria-label="Clinic policy sections">
+            <a href="#clinic-hours">Clinic hours</a>
+            <a href="#self-check-in">Self check-in</a>
+            <a href="#appointment-consent">Consent</a>
+            {user?.role === 'super_admin' && <a href="#clinical-access">Staff permissions</a>}
+            <a href="#booking-policy">Booking policy</a>
+            <a href="#schedule-exception">Schedule exceptions</a>
+            <a href="#recorded-exceptions">Recorded exceptions</a>
+        </nav>
         {affectedAppointments.length > 0 && <section className="section-card" aria-label="Appointments affected by schedule change">
             <h2>Appointments to review</h2>
             <p>The schedule change does not move or cancel existing appointments. Contact each student and propose another time if needed.</p>
@@ -209,21 +222,22 @@ export default function ManageClinicAvailability() {
                 </tr>)}</tbody>
             </table></div>
         </section>}
-        <section className="section-card"><h2>Weekly clinic hours</h2><p>Unconfigured weekdays do not restrict existing staff schedules.</p>
+        <section id="clinic-hours" className="section-card clinic-policy-section"><div className="clinic-policy-section-heading"><h2>Weekly clinic hours</h2><p>Unconfigured weekdays do not restrict existing staff schedules.</p></div>
             {days.map((day, weekday) => {
                 const current = hours.find(item => item.weekday === weekday) || {};
-                return <form key={`${day}-${current.updated_at || 'unconfigured'}`} onSubmit={event => { event.preventDefault(); saveHours(weekday, event); }} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 12, padding: '12px 0', borderBottom: '1px solid #e2e8f0' }}>
-                    <strong style={{ minWidth: 110 }}>{day}</strong>
+                return <form className="clinic-hours-row" key={`${day}-${current.updated_at || 'unconfigured'}`} onSubmit={event => { event.preventDefault(); saveHours(weekday, event); }}>
+                    <strong className="clinic-hours-day">{day}</strong>
                     <label>Opens<input name="open_time" type="time" defaultValue={String(current.open_time || '').slice(0, 5)} disabled={current.is_closed} /></label>
                     <label>Closes<input name="close_time" type="time" defaultValue={String(current.close_time || '').slice(0, 5)} disabled={current.is_closed} /></label>
-                    <label><input name="is_closed" type="checkbox" defaultChecked={current.is_closed || false} /> Closed</label>
+                    <label className="clinic-hours-closed"><input name="is_closed" type="checkbox" defaultChecked={current.is_closed || false} /> Closed</label>
                     <button type="submit">Save</button>
                 </form>;
             })}
         </section>
-        <section className="section-card form-card"><h2>Student self check-in policy</h2>
-            <p>Self check-in stays off until the clinic approves a timezone and before/after window. Staff-assisted attendance recording remains available.</p>
-            <form className="appointment-form" onSubmit={saveAttendancePolicy}>
+        <section id="self-check-in" className="section-card form-card clinic-policy-section">
+            <div className="clinic-policy-section-heading"><h2>Student self check-in</h2>
+                <p>Self check-in stays off until the clinic approves a timezone and before/after window. Staff-assisted attendance recording remains available.</p></div>
+            <form className="appointment-form policy-grid" onSubmit={saveAttendancePolicy}>
                 <label><input type="checkbox" checked={attendancePolicy.self_checkin_enabled} onChange={event => setAttendancePolicy(policy => ({ ...policy, self_checkin_enabled: event.target.checked }))} /> Enable student self check-in</label>
                 {attendancePolicy.self_checkin_enabled && <>
                     <div className="form-group"><label htmlFor="attendance-timezone">Clinic timezone (IANA)</label><input id="attendance-timezone" value={attendancePolicy.timezone} onChange={event => setAttendancePolicy(policy => ({ ...policy, timezone: event.target.value }))} placeholder="e.g. Asia/Manila" required /></div>
@@ -233,9 +247,10 @@ export default function ManageClinicAvailability() {
                 <button type="submit">Save attendance policy</button>
             </form>
         </section>
-        <section className="section-card form-card"><h2>Appointment disclaimer and consent</h2>
-            <p>Every new booking displays this version before confirmation. Previous acknowledgment snapshots remain attached to their appointments.</p>
-            <form className="appointment-form" onSubmit={saveConsentPolicy}>
+        <section id="appointment-consent" className="section-card form-card clinic-policy-section">
+            <div className="clinic-policy-section-heading"><h2>Appointment disclaimer and consent</h2>
+                <p>Every new booking displays this version before confirmation. Previous acknowledgment snapshots remain attached to their appointments.</p></div>
+            <form className="appointment-form policy-grid" onSubmit={saveConsentPolicy}>
                 <div className="form-group"><label htmlFor="appointment-disclaimer">Disclaimer</label><textarea id="appointment-disclaimer" value={consentPolicy.disclaimer_text} onChange={event => setConsentPolicy(policy => ({ ...policy, disclaimer_text: event.target.value }))} maxLength={10000} rows={6} required /></div>
                 <div className="form-group"><label htmlFor="appointment-required-documents">Required documents (one per line)</label><textarea id="appointment-required-documents" value={consentPolicy.documents_text || ''} onChange={event => setConsentPolicy(policy => ({ ...policy, documents_text: event.target.value }))} maxLength={4000} rows={4} placeholder="Student ID" /></div>
                 <label><input type="checkbox" checked={consentPolicy.require_signature} onChange={event => setConsentPolicy(policy => ({ ...policy, require_signature: event.target.checked }))} /> Require the student to type their full name as a signature</label>
@@ -243,28 +258,30 @@ export default function ManageClinicAvailability() {
                 <button type="submit">Save disclaimer and documents</button>
             </form>
         </section>
-        {user?.role === 'super_admin' && <section className="section-card"><h2>Clinical record access</h2>
-            <p>Administrative roles do not grant clinical access. Assign access only to staff authorized by clinic policy; every change is audited.</p>
-            {clinicalPermissions.length === 0 ? <p>No active clinic staff accounts.</p> : clinicalPermissions.map(staff => <fieldset key={staff.user_id} style={{ margin: '14px 0', padding: 14, border: '1px solid #cbd5e1', borderRadius: 8 }}>
+        {user?.role === 'super_admin' && <section id="clinical-access" className="section-card clinic-policy-section">
+            <div className="clinic-policy-section-heading"><h2>Clinical record access</h2>
+                <p>Administrative roles do not grant clinical access. Assign access only to staff authorized by clinic policy; every change is audited.</p></div>
+            {clinicalPermissions.length === 0 ? <p className="clinic-policy-empty">No active clinic staff accounts.</p> : <div className="clinical-permission-list">{clinicalPermissions.map(staff => <fieldset className="clinical-permission-card" key={staff.user_id}>
                 <legend>{staff.first_name} {staff.last_name} {staff.position ? `· ${staff.position}` : ''}</legend>
                 {[
                     ['can_view_records', 'View clinical records'],
                     ['can_document', 'Write consultation drafts'],
                     ['can_finalize', 'Finalize and amend records']
-                ].map(([key, label]) => <label key={key} style={{ display: 'block', margin: '8px 0' }}><input type="checkbox" checked={staff[key]} disabled={(key === 'can_view_records' && staff.can_document) || (key === 'can_document' && staff.can_finalize)} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? {
+                ].map(([key, label]) => <label className="clinical-permission-toggle" key={key}><input type="checkbox" checked={staff[key]} disabled={(key === 'can_view_records' && staff.can_document) || (key === 'can_document' && staff.can_finalize)} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? {
                     ...item,
                     [key]: event.target.checked,
                     ...(key === 'can_view_records' && !event.target.checked ? { can_document: false, can_finalize: false } : {}),
                     ...(key === 'can_document' && !event.target.checked ? { can_finalize: false } : {})
                 } : item))} /> {label}</label>)}
-                <label style={{ display: 'block', margin: '8px 0' }}>Reason for permission change<input maxLength={1000} value={staff.permission_reason || ''} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? { ...item, permission_reason: event.target.value } : item))} required /></label>
+                <label className="clinical-permission-reason">Reason for permission change<input maxLength={1000} value={staff.permission_reason || ''} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? { ...item, permission_reason: event.target.value } : item))} required /></label>
                 <button type="button" onClick={() => saveClinicalPermissions(staff)}>Save access</button>
-                <small style={{ display: 'block', marginTop: 6 }}>Last updated {staff.updated_at ? new Date(staff.updated_at).toLocaleString() : 'Never'}{staff.granted_by_first_name ? ` by ${staff.granted_by_first_name} ${staff.granted_by_last_name}` : ''}</small>
-            </fieldset>)}
+                <small className="clinical-permission-meta">Last updated {staff.updated_at ? new Date(staff.updated_at).toLocaleString() : 'Never'}{staff.granted_by_first_name ? ` by ${staff.granted_by_first_name} ${staff.granted_by_last_name}` : ''}</small>
+            </fieldset>)}</div>}
         </section>}
-        <section className="section-card form-card"><h2>Appointment booking and reminder policy</h2>
-            <p>Pending requests reserve capacity by default, matching current booking checks. Optional limits, expiration, cancellation deadlines, and in-app reminders remain unset until the clinic approves them.</p>
-            <form className="appointment-form" onSubmit={saveAppointmentPolicy}>
+        <section id="booking-policy" className="section-card form-card clinic-policy-section">
+            <div className="clinic-policy-section-heading"><h2>Appointment booking and reminder policy</h2>
+                <p>Pending requests reserve capacity by default, matching current booking checks. Optional limits, expiration, cancellation deadlines, and in-app reminders remain unset until the clinic approves them.</p></div>
+            <form className="appointment-form policy-grid" onSubmit={saveAppointmentPolicy}>
                 <label><input type="checkbox" checked={appointmentPolicy.pending_requests_reserve_capacity} onChange={event => setAppointmentPolicy(policy => ({ ...policy, pending_requests_reserve_capacity: event.target.checked }))} /> Pending requests reserve slot capacity</label>
                 <div className="form-group"><label htmlFor="pending-expiration">Expire pending requests after minutes (blank disables)</label><input id="pending-expiration" type="number" min="5" max="43200" value={appointmentPolicy.pending_expiration_minutes} onChange={event => setAppointmentPolicy(policy => ({ ...policy, pending_expiration_minutes: event.target.value }))} /></div>
                 <div className="form-group"><label htmlFor="student-booking-limit">Maximum active appointments per student (blank disables)</label><input id="student-booking-limit" type="number" min="1" max="100" value={appointmentPolicy.max_active_appointments_per_student} onChange={event => setAppointmentPolicy(policy => ({ ...policy, max_active_appointments_per_student: event.target.value }))} /></div>
@@ -275,8 +292,9 @@ export default function ManageClinicAvailability() {
                 <button type="submit">Save appointment policy</button>
             </form>
         </section>
-        <section className="section-card form-card"><h2>Schedule exception</h2>
-            <form className="appointment-form" onSubmit={createException}>
+        <section id="schedule-exception" className="section-card form-card clinic-policy-section">
+            <div className="clinic-policy-section-heading"><h2>Schedule exception</h2></div>
+            <form className="appointment-form policy-grid" onSubmit={createException}>
                 <div className="form-group"><label htmlFor="exception-kind">Type</label><select id="exception-kind" value={exceptionForm.kind} onChange={event => setExceptionForm({ ...exceptionForm, kind: event.target.value })}>{['break', 'leave', 'closure', 'unavailable'].map(kind => <option key={kind} value={kind}>{kind}</option>)}</select></div>
                 <div className="form-group"><label htmlFor="exception-scope">Applies to</label><select id="exception-scope" value={exceptionForm.staff_id} onChange={event => setExceptionForm({ ...exceptionForm, staff_id: event.target.value })}><option value="self">My schedule</option><option value="all">Entire clinic</option></select></div>
                 <div className="form-group"><label htmlFor="exception-start-date">Start date</label><input id="exception-start-date" type="date" required value={exceptionForm.start_date} onChange={event => setExceptionForm({ ...exceptionForm, start_date: event.target.value })} /></div>
@@ -287,6 +305,6 @@ export default function ManageClinicAvailability() {
                 <button type="submit">Save exception</button>
             </form>
         </section>
-        <section className="section-card"><h2>Recorded exceptions</h2>{exceptions.length === 0 ? <p>No exceptions recorded.</p> : exceptions.map(exception => <article key={exception.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, padding: '12px 0', borderBottom: '1px solid #e2e8f0' }}><div><strong>{exception.kind}</strong> · {exception.start_date}{exception.end_date !== exception.start_date ? ` – ${exception.end_date}` : ''}<p>{exception.staff_id === null ? 'Entire clinic' : `${exception.staff_first_name || ''} ${exception.staff_last_name || ''}`}: {exception.reason}</p></div><button type="button" onClick={() => toggleException(exception)}>{exception.is_active ? 'Deactivate' : 'Reactivate'}</button></article>)}</section>
+        <section id="recorded-exceptions" className="section-card clinic-policy-section"><div className="clinic-policy-section-heading"><h2>Recorded exceptions</h2></div>{exceptions.length === 0 ? <p className="clinic-policy-empty">No exceptions recorded.</p> : exceptions.map(exception => <article className="schedule-exception-item" key={exception.id}><div><strong>{exception.kind}</strong> · {exception.start_date}{exception.end_date !== exception.start_date ? ` – ${exception.end_date}` : ''}<p>{exception.staff_id === null ? 'Entire clinic' : `${exception.staff_first_name || ''} ${exception.staff_last_name || ''}`}: {exception.reason}</p></div><button type="button" onClick={() => toggleException(exception)}>{exception.is_active ? 'Deactivate' : 'Reactivate'}</button></article>)}</section>
     </div>;
 }
