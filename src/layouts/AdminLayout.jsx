@@ -3,6 +3,8 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import { LayoutDashboard, CalendarCheck, CalendarDays, Clock, FilePlus, ListChecks, LogOut, Bell, Users, ClipboardList, BarChart3 } from 'lucide-react';
 import './layout.css';
+import '../pages/student/Dashboard.css';
+import '../pages/admin/AdminDashboard.css';
 import { apiFetch } from '../services/api';
 
 export default function AdminLayout() {

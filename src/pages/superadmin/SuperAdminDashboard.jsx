@@ -379,7 +379,7 @@ export default function SuperAdminDashboard() {
     const filteredUsers = usersList;
 
     return (
-        <div style={{ minHeight: '100vh', backgroundColor: '#f8fafc', color: '#1e293b' }}>
+        <div className="super-admin-page" style={{ minHeight: '100vh', backgroundColor: '#f8fafc', color: '#1e293b' }}>
             {/* Top Navigation */}
             <header style={{
                 backgroundColor: '#0f172a',

@@ -50,7 +50,7 @@ export default function AppointmentReports() {
     return <div className="dashboard-container">
         <div className="dashboard-header"><h1>Appointment Reports</h1><p>Counts come from current database records and can be filtered by date, appointment type, and assigned staff.</p></div>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
-        <section className="section-card"><form className="appointment-form" onSubmit={event => { event.preventDefault(); loadReport(); }}>
+        <section className="section-card"><form className="appointment-form report-filter-form" onSubmit={event => { event.preventDefault(); loadReport(); }}>
             <label>From<input type="date" value={filters.from} onChange={event => setFilters({ ...filters, from: event.target.value })} /></label>
             <label>Through<input type="date" value={filters.to} onChange={event => setFilters({ ...filters, to: event.target.value })} /></label>
             <label>Appointment type<select value={filters.appointment_type_id} onChange={event => setFilters({ ...filters, appointment_type_id: event.target.value })}><option value="">All types</option>{types.map(type => <option value={type.id} key={type.id}>{type.name}</option>)}</select></label>
@@ -61,8 +61,8 @@ export default function AppointmentReports() {
             <section className="stats-grid-6" aria-label="Appointment report summary">
                 {Object.entries(report.summary).map(([key, value]) => <article className="stat-card-modern" key={key}><div className="stat-title">{key.replaceAll('_', ' ')}</div><div className="stat-value">{value}</div></article>)}
             </section>
-            <section className="section-card"><h2>By appointment type</h2><table className="clean-table"><thead><tr><th>Type</th><th>Appointments</th></tr></thead><tbody>{report.byType.map(item => <tr key={item.appointment_type}><td>{item.appointment_type}</td><td>{item.count}</td></tr>)}</tbody></table></section>
-            <section className="section-card"><h2>Staff workload</h2><table className="clean-table"><thead><tr><th>Staff</th><th>Appointments</th><th>Completed</th></tr></thead><tbody>{report.staffWorkload.map(item => <tr key={item.staff_id}><td>{item.staff_name}</td><td>{item.appointments}</td><td>{item.completed}</td></tr>)}</tbody></table></section>
+            <section className="section-card"><h2>By appointment type</h2><div className="table-responsive"><table className="clean-table"><thead><tr><th>Type</th><th>Appointments</th></tr></thead><tbody>{report.byType.map(item => <tr key={item.appointment_type}><td>{item.appointment_type}</td><td>{item.count}</td></tr>)}</tbody></table></div></section>
+            <section className="section-card"><h2>Staff workload</h2><div className="table-responsive"><table className="clean-table"><thead><tr><th>Staff</th><th>Appointments</th><th>Completed</th></tr></thead><tbody>{report.staffWorkload.map(item => <tr key={item.staff_id}><td>{item.staff_name}</td><td>{item.appointments}</td><td>{item.completed}</td></tr>)}</tbody></table></div></section>
         </>}
     </div>;
 }
