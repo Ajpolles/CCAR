@@ -88,7 +88,7 @@ export default function WaitingQueue() {
                         <td>{entry.attendance_status?.replace('_', ' ') || 'Not recorded'}</td>
                         <td>{new Date(entry.queue_entered_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</td>
                         <td>{entry.queue_status.replace('_', ' ')}</td>
-                        <td style={{ display: 'flex', gap: 8 }}>
+                        <td className="queue-actions">
                             {entry.queue_status === 'waiting' ? <button type="button" onClick={() => updateStatus(entry, 'called')}>Call student</button> : entry.queue_status === 'called' ? <>
                                 <button type="button" onClick={() => startConsultation(entry)}>Start consultation</button>
                                 <button type="button" onClick={() => updateStatus(entry, 'waiting')}>Return to waiting</button>

@@ -165,3 +165,57 @@
   .top-header { min-height: 60px; height: auto; padding: 10px 18px; }
   .page-content { padding: 18px 14px 24px; }
 }
+
+/* Shared workspace surfaces for every student and clinic route. */
+.page-content { min-width: 0; }
+.page-content .dashboard-container { min-height: 100%; padding: 0; background: transparent; color: var(--ccars-ink); font-family: inherit; }
+.page-content .dashboard-header { display: flex; flex-direction: column; gap: 4px; margin-bottom: 22px; }
+.page-content .dashboard-header h1 { margin: 0; color: var(--ccars-ink); font-size: 1.65rem; line-height: 1.25; letter-spacing: -.025em; }
+.page-content .dashboard-header p { margin: 0; color: var(--ccars-muted); line-height: 1.55; }
+.page-content .section-card, .page-content .form-card { min-width: 0; padding: clamp(16px, 2.5vw, 24px); border: 1px solid var(--ccars-line); border-radius: var(--ccars-radius); background: var(--ccars-surface); box-shadow: var(--ccars-shadow); }
+.page-content .section-card + .section-card { margin-top: 16px; }
+.page-content .section-card h2, .page-content .section-card h3 { color: var(--ccars-ink); }
+.page-content .appointment-form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; min-width: 0; }
+.page-content .form-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.page-content .form-group > label, .page-content .appointment-form > label { color: #405a64; font-size: .875rem; font-weight: 600; }
+.page-content .appointment-form > label { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.page-content .appointment-form > label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 9px; }
+.page-content .section-card input:not([type="checkbox"]), .page-content .section-card select,
+.page-content .section-card textarea, .page-content .appointment-form input:not([type="checkbox"]),
+.page-content .appointment-form select, .page-content .appointment-form textarea, .page-content .form-group input,
+.page-content .form-group select, .page-content .form-group textarea {
+    width: 100%; min-width: 0; min-height: 42px; padding: 9px 11px; border: 1px solid #bdced1;
+    border-radius: 9px; background: #fff; color: var(--ccars-ink);
+}
+.page-content .appointment-form textarea, .page-content .form-group textarea { min-height: 96px; resize: vertical; }
+.page-content .section-card input:focus, .page-content .section-card select:focus,
+.page-content .section-card textarea:focus, .page-content .appointment-form input:focus, .page-content .appointment-form select:focus,
+.page-content .appointment-form textarea:focus, .page-content .form-group input:focus,
+.page-content .form-group select:focus, .page-content .form-group textarea:focus {
+    outline: 0; border-color: var(--ccars-brand); box-shadow: 0 0 0 3px rgba(17,124,120,.14);
+}
+.page-content .appointment-form input[type="checkbox"], .page-content input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; accent-color: var(--ccars-brand); flex: 0 0 auto; }
+.page-content button:not([class]), .page-content .appointment-form button:not([class]), .page-content .section-card button:not([class]) {
+    min-height: 40px; padding: 8px 13px; border: 1px solid var(--ccars-line); border-radius: 9px;
+    background: #fff; color: var(--ccars-ink); font-weight: 600; cursor: pointer;
+}
+.page-content button[type="submit"]:not([class]) { border-color: var(--ccars-brand); background: var(--ccars-brand); color: #fff; }
+.page-content button:not([class]):hover:not(:disabled) { border-color: #b6d8d5; background: #f1f8f7; }
+.page-content button[type="submit"]:not([class]):hover:not(:disabled) { border-color: var(--ccars-brand-strong); background: var(--ccars-brand-strong); }
+.page-content button:disabled { cursor: not-allowed; opacity: .62; }
+.page-content .table-responsive { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-color: #b8cbcd transparent; }
+.page-content .clean-table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: left; }
+.page-content .clean-table th { padding: 11px 14px; border-bottom: 1px solid var(--ccars-line); background: #f4f8f8; color: #526a73; font-size: .72rem; letter-spacing: .04em; text-align: left; text-transform: uppercase; }
+.page-content .clean-table td { padding: 12px 14px; border-bottom: 1px solid #e8eff0; color: #324c56; vertical-align: middle; }
+.page-content .clean-table tbody tr:hover { background: #f7fbfb; }
+.page-content .alert { margin: 0 0 16px; padding: 11px 14px; border: 1px solid; border-radius: 9px; line-height: 1.45; }
+.page-content .alert-error { border-color: #efc5c8; background: #ffebec; color: #8f3039; }
+.page-content .alert-success { border-color: #b9dfcd; background: #e6f4ec; color: #176746; }
+.page-content .waitlist-form, .page-content .report-filter-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 14px; }
+.page-content .queue-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+@media (max-width: 600px) {
+  .page-content .dashboard-header h1 { font-size: 1.45rem; }
+  .page-content .waitlist-form, .page-content .report-filter-form { grid-template-columns: minmax(0, 1fr); }
+  .page-content .section-card { overflow-wrap: anywhere; }
+  .page-content .queue-actions { min-width: 150px; }
+}

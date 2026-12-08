@@ -1,6 +1,9 @@
 /* --- APP LAYOUT --- */
 .app-wrapper {
   min-height: 100vh;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip;
   background-color: #f8fafc;
   color: #334155;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -10,6 +13,8 @@
 
 .main-content {
   flex-grow: 1;
+  width: 100%;
+  min-width: 0;
 }
 
 /* --- HEADER & NAV --- */
@@ -1097,8 +1102,23 @@
 .forgot-link, .switch-btn { color: var(--ccars-brand-strong); }
 .btn-modal-dark { border-radius: 9px; }
 @media (max-width: 767px) {
-  .header-container { gap: 12px; padding: 10px 16px; }
+  .header-container { width: 100%; gap: 12px; padding: 10px 16px; }
+  .brand-link { min-width: 0; flex: 1 1 auto; }
+  .brand-link > div:last-child { min-width: 0; flex: 1 1 auto; }
+  .brand-logo-box { flex: 0 0 40px; }
+  .brand-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .brand-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-menu-btn { display: grid; place-items: center; flex: 0 0 40px; min-width: 40px; min-height: 40px; }
   .hero-section { padding-block: 38px; }
+  .hero-section { min-width: 0; }
+  .hero-container { width: 100%; min-width: 0; }
+  .hero-container { grid-template-columns: minmax(0, 1fr); }
+  .hero-container > *, .hero-text-area, .booking-widget-card { min-width: 0; max-width: 100%; }
+  .hero-description, .success-text, .widget-header, .widget-title, .booking-success-box { width: 100%; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .booking-widget-card { width: 100%; box-sizing: border-box; }
+  .success-buttons { min-width: 0; }
+  .hero-features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+  .feature-item { min-width: 0; }
   .services-section, .how-it-works-section, .faq-section { padding-block: 44px; }
   .booking-widget-card { padding: 20px; }
 }

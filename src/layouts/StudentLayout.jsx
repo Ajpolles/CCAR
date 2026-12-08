@@ -3,6 +3,7 @@ import { NavLink, Outlet } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import { LayoutDashboard, CalendarPlus, Calendar, FileText, User, LogOut, Bell, ListChecks } from 'lucide-react';
 import './layout.css';
+import '../pages/student/Dashboard.css';
 
 export default function StudentLayout() {
     const { user, logout } = useContext(AuthContext);

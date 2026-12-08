@@ -403,20 +403,20 @@
 }
 
 /* Super-admin shell is inline-styled in the existing page markup. */
-#root:has(main#dashboard) > div { background: var(--ccars-canvas) !important; color: var(--ccars-ink) !important; }
-#root:has(main#dashboard) > div > header { background: #15343e !important; padding: 14px clamp(16px, 3vw, 32px) !important; box-shadow: 0 2px 10px rgba(24,50,61,.12) !important; }
-#root:has(main#dashboard) > div > header > div:first-child > div:first-child { background: var(--ccars-brand) !important; border-radius: 10px !important; }
-#root:has(main#dashboard) > div > header button { min-height: 40px; border-radius: 8px !important; }
-#root:has(main#dashboard) > div > div:has(> aside[aria-label="Super Admin navigation"]) { grid-template-columns: 224px minmax(0, 1fr) !important; }
-#root:has(main#dashboard) aside[aria-label="Super Admin navigation"] { background: #fff !important; border-color: var(--ccars-line) !important; }
-#root:has(main#dashboard) aside[aria-label="Super Admin navigation"] a { margin: 3px 0; border-radius: 8px !important; color: #405a64 !important; }
-#root:has(main#dashboard) aside[aria-label="Super Admin navigation"] a:hover { background: var(--ccars-brand-soft); color: var(--ccars-brand-strong) !important; }
-#root:has(main#dashboard) main#dashboard { padding: clamp(18px, 3vw, 32px) !important; }
-#root:has(main#dashboard) main#dashboard input, #root:has(main#dashboard) main#dashboard select { min-height: 40px; border-color: #bdced1 !important; border-radius: 8px; }
-#root:has(main#dashboard) main#dashboard input:focus, #root:has(main#dashboard) main#dashboard select:focus { outline: 0; border-color: var(--ccars-brand) !important; box-shadow: 0 0 0 3px rgba(17,124,120,.13); }
-#root:has(main#dashboard) main#dashboard button { border-radius: 8px; }
+.super-admin-page { background: var(--ccars-canvas) !important; color: var(--ccars-ink) !important; }
+.super-admin-page > header { background: #15343e !important; padding: 14px clamp(16px, 3vw, 32px) !important; box-shadow: 0 2px 10px rgba(24,50,61,.12) !important; }
+.super-admin-page > header > div:first-child > div:first-child { background: var(--ccars-brand) !important; border-radius: 10px !important; }
+.super-admin-page > header button { min-height: 40px; border-radius: 8px !important; }
+.super-admin-page > div:has(> aside[aria-label="Super Admin navigation"]) { grid-template-columns: 224px minmax(0, 1fr) !important; }
+.super-admin-page aside[aria-label="Super Admin navigation"] { background: #fff !important; border-color: var(--ccars-line) !important; }
+.super-admin-page aside[aria-label="Super Admin navigation"] a { margin: 3px 0; border-radius: 8px !important; color: #405a64 !important; }
+.super-admin-page aside[aria-label="Super Admin navigation"] a:hover { background: var(--ccars-brand-soft); color: var(--ccars-brand-strong) !important; }
+.super-admin-page main#dashboard { padding: clamp(18px, 3vw, 32px) !important; }
+.super-admin-page main#dashboard input, .super-admin-page main#dashboard select { min-height: 40px; border-color: #bdced1 !important; border-radius: 8px; }
+.super-admin-page main#dashboard input:focus, .super-admin-page main#dashboard select:focus { outline: 0; border-color: var(--ccars-brand) !important; box-shadow: 0 0 0 3px rgba(17,124,120,.13); }
+.super-admin-page main#dashboard button { border-radius: 8px; }
 @media (max-width: 760px) {
-  #root:has(main#dashboard) > div > div:has(> aside[aria-label="Super Admin navigation"]) { display: block !important; }
-  #root:has(main#dashboard) aside[aria-label="Super Admin navigation"] { padding: 12px !important; border-right: 0 !important; border-bottom: 1px solid var(--ccars-line); }
-  #root:has(main#dashboard) aside[aria-label="Super Admin navigation"] a { display: inline-block !important; padding: 9px 10px !important; }
+  .super-admin-page > div:has(> aside[aria-label="Super Admin navigation"]) { display: block !important; }
+  .super-admin-page aside[aria-label="Super Admin navigation"] { padding: 12px !important; border-right: 0 !important; border-bottom: 1px solid var(--ccars-line); }
+  .super-admin-page aside[aria-label="Super Admin navigation"] a { display: inline-block !important; padding: 9px 10px !important; }
 }

@@ -66,7 +66,7 @@ export default function Waitlist() {
         {error && <p role="alert" className="alert alert-error">{error}</p>}
         {message && <p role="status" className="alert alert-success">{message}</p>}
         <section className="section-card"><h2>Join the waitlist</h2>
-            <form onSubmit={submit} className="appointment-form">
+            <form onSubmit={submit} className="appointment-form waitlist-form">
                 <label>Appointment type<select required value={form.appointment_type_id} onChange={event => setForm({ ...form, appointment_type_id: event.target.value })}>
                     <option value="">Choose a type</option>{types.map(type => <option key={type.id} value={type.id}>{type.name}</option>)}
                 </select></label>
