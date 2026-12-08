@@ -1,11 +1,12 @@
 import { apiFetch } from '../../services/api';
 import { useState, useContext } from 'react';
 import { AuthContext } from '../../context/AuthContext';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import './auth.css';
 
 export default function Login() {
     const { login } = useContext(AuthContext);
+    const navigate = useNavigate();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -21,7 +22,8 @@ export default function Login() {
             const data = await res.json();
             
             if (!res.ok) throw new Error(data.error);
-            login(data);
+            if (data.verification_required) navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+            else login(data);
         } catch (err) {
             setError(err.message);
         }

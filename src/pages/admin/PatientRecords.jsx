@@ -35,6 +35,9 @@ export default function PatientRecords() {
     const [studentHistory, setStudentHistory] = useState([]);
     const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
     const [historyLoading, setHistoryLoading] = useState(false);
+    const [patientDocuments, setPatientDocuments] = useState([]);
+    const [documentsError, setDocumentsError] = useState('');
+    const [uploadingDocument, setUploadingDocument] = useState(false);
 
     const itemsPerPage = 8;
 
@@ -92,13 +95,65 @@ export default function PatientRecords() {
         setIsHistoryModalOpen(true); 
         setHistoryLoading(true);
         try {
-            const res = await apiFetch(`/api/admin/patient-records/${student.id}/history`, { headers: { Authorization: `Bearer ${user?.token}` } });
+            const headers = { Authorization: `Bearer ${user?.token}` };
+            const [res, docsRes] = await Promise.all([
+                apiFetch(`/api/admin/patient-records/${student.id}/history`, { headers }),
+                apiFetch(`/api/admin/patient-records/${student.id}/documents`, { headers })
+            ]);
             setStudentHistory(res.ok ? await res.json() : []);
+            setPatientDocuments(docsRes.ok ? await docsRes.json() : []);
+            setDocumentsError(docsRes.ok ? '' : (await docsRes.json()).error || 'Patient documents are unavailable.');
         } catch { 
             setStudentHistory([]); 
+            setPatientDocuments([]);
+            setDocumentsError('Patient documents are unavailable.');
         } finally { 
             setHistoryLoading(false); 
         }
+    };
+
+    const uploadPatientDocument = async event => {
+        const file = event.target.files?.[0];
+        event.target.value = '';
+        if (!file || !selectedStudent) return;
+        setDocumentsError('');
+        setUploadingDocument(true);
+        try {
+            const response = await apiFetch(`/api/admin/patient-records/${selectedStudent.id}/documents`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${user?.token}`, 'Content-Type': file.type,
+                    'X-Document-Name': encodeURIComponent(file.name) },
+                body: file
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not upload patient document.');
+            setPatientDocuments(items => [data, ...items]);
+        } catch (error) { setDocumentsError(error.message); }
+        finally { setUploadingDocument(false); }
+    };
+
+    const downloadPatientDocument = async document => {
+        try {
+            const response = await apiFetch(`/api/admin/patient-documents/${document.id}/download`, { headers: { Authorization: `Bearer ${user?.token}` } });
+            if (!response.ok) throw new Error((await response.json()).error || 'Could not download patient document.');
+            const url = URL.createObjectURL(await response.blob());
+            const link = window.document.createElement('a');
+            link.href = url;
+            link.download = document.file_name;
+            link.click();
+            URL.revokeObjectURL(url);
+        } catch (error) { setDocumentsError(error.message); }
+    };
+
+    const deletePatientDocument = async document => {
+        try {
+            const response = await apiFetch(`/api/admin/patient-documents/${document.id}`, {
+                method: 'DELETE', headers: { Authorization: `Bearer ${user?.token}` }
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not delete patient document.');
+            setPatientDocuments(items => items.filter(item => item.id !== document.id));
+        } catch (error) { setDocumentsError(error.message); }
     };
 
     const totalPages = Math.ceil(filteredStudents.length / itemsPerPage);
@@ -280,6 +335,18 @@ export default function PatientRecords() {
                                 </tbody>
                             </table>
                         </div>
+                        <section aria-label="Patient documents" style={{ marginTop: 20, borderTop: '1px solid #e2e8f0', paddingTop: 16 }}>
+                            <h4>Patient documents</h4>
+                            <p>PDF and image documents up to 5 MB are stored with this patient record. Downloads and reads are audited.</p>
+                            {documentsError && <p role="alert" style={{ color: '#b91c1c' }}>{documentsError}</p>}
+                            <label>Upload document<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={uploadPatientDocument} disabled={uploadingDocument} /></label>
+                            {uploadingDocument && <p role="status">Uploading document…</p>}
+                            {patientDocuments.length ? <ul>{patientDocuments.map(document => <li key={document.id} style={{ margin: '8px 0' }}>
+                                <button type="button" onClick={() => downloadPatientDocument(document)}>{document.file_name}</button>
+                                <span> · {Math.ceil(document.size_bytes / 1024)} KB · {new Date(document.uploaded_at).toLocaleDateString()}</span>
+                                <button type="button" onClick={() => { if (window.confirm(`Delete ${document.file_name}?`)) deletePatientDocument(document); }} style={{ marginLeft: 8 }}>Delete</button>
+                            </li>)}</ul> : <p>No patient documents uploaded.</p>}
+                        </section>
                     </div>
                 </div>
             )}

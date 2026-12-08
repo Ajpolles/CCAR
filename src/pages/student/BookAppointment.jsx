@@ -27,6 +27,9 @@ export default function BookAppointment() {
     const [loadingSchedules, setLoadingSchedules] = useState(Boolean(user?.token));
     const [slots, setSlots] = useState([]);
     const [loadingSlots, setLoadingSlots] = useState(false);
+    const [consentPolicy, setConsentPolicy] = useState(null);
+    const [consentAcknowledged, setConsentAcknowledged] = useState(false);
+    const [signatureName, setSignatureName] = useState('');
 
     const waitlistTypeId = searchParams.get('appointment_type_id');
     const waitlistDate = searchParams.get('date');
@@ -59,17 +62,24 @@ export default function BookAppointment() {
         setStudentProfile(data);
     }, [user?.token]);
 
+    const loadConsentPolicy = useCallback(async () => {
+        const res = await apiFetch('/api/appointment-consent', { headers: { Authorization: `Bearer ${user?.token}` } });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not load the appointment disclaimer.');
+        setConsentPolicy(data);
+    }, [user?.token]);
+
     useEffect(() => {
         let active = true;
         if (user?.token) {
-            Promise.resolve().then(() => Promise.all([loadSchedules(), loadAppointmentTypes(), loadStudentProfile()])).catch(error => {
+            Promise.resolve().then(() => Promise.all([loadSchedules(), loadAppointmentTypes(), loadStudentProfile(), loadConsentPolicy()])).catch(error => {
                 if (active) setFeedback({ error: error.message || 'Could not load available schedules.', success: '' });
             }).finally(() => {
                 if (active) setLoadingSchedules(false);
             });
         }
         return () => { active = false; };
-    }, [loadAppointmentTypes, loadSchedules, loadStudentProfile, user?.token]);
+    }, [loadAppointmentTypes, loadConsentPolicy, loadSchedules, loadStudentProfile, user?.token]);
 
     const selectedSchedule = schedules.find(schedule => String(schedule.id) === formData.schedule_id);
     const selectedAppointmentType = appointmentTypes.find(type => String(type.id) === formData.appointment_type_id);
@@ -167,7 +177,13 @@ export default function BookAppointment() {
         e.preventDefault();
         setFeedback({ error: '', success: '' });
         if (!reviewing) {
+            setConsentAcknowledged(false);
+            setSignatureName('');
             setReviewing(true);
+            return;
+        }
+        if (!consentAcknowledged) {
+            setFeedback({ error: 'Acknowledge the appointment disclaimer before confirming.', success: '' });
             return;
         }
         setIsSubmitting(true);
@@ -181,7 +197,8 @@ export default function BookAppointment() {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${user.token}`
                 },
-                body: JSON.stringify({ ...formData, additional_information: additionalInformation })
+                body: JSON.stringify({ ...formData, additional_information: additionalInformation,
+                    consent: { version: consentPolicy?.version, acknowledged: consentAcknowledged, signature_name: signatureName } })
             });
             
             const data = await res.json();
@@ -194,6 +211,12 @@ export default function BookAppointment() {
                 }
                 setFormData(current => ({ ...current, schedule_id: '', date: '', time: '' }));
                 throw new Error('That schedule has changed or is no longer available. The schedule list is refreshed; please choose a schedule again.');
+            }
+            if (!res.ok && data.error?.includes('current appointment disclaimer')) {
+                await loadConsentPolicy();
+                setConsentAcknowledged(false);
+                setSignatureName('');
+                throw new Error('The clinic updated its appointment disclaimer. Review the latest version before confirming.');
             }
             if (!res.ok) throw new Error(data.error || 'Failed to book appointment');
             
@@ -295,12 +318,21 @@ export default function BookAppointment() {
                         <h3 id="booking-review-title">Review your appointment</h3>
                         <p>{studentProfile?.name} · {selectedAppointmentType?.name}</p>
                         <p>{formData.date} at {formData.time} with {selectedSchedule?.admin_first_name} {selectedSchedule?.admin_last_name}</p>
+                        <p>Status after booking: {selectedAppointmentType?.requires_approval ? 'Pending staff approval' : 'Confirmed'}</p>
                         <p>Reason: {formData.reason}</p>
                         {(selectedAppointmentType?.required_information || []).map(field => <p key={field}>{field.replace(/[_-]/g, ' ')}: {additionalInformation[field]}</p>)}
+                        <section aria-labelledby="appointment-disclaimer-title">
+                            <h4 id="appointment-disclaimer-title">Appointment disclaimer</h4>
+                            <p style={{ whiteSpace: 'pre-wrap' }}>{consentPolicy?.disclaimer_text}</p>
+                            <h4>Bring these required documents</h4>
+                            {consentPolicy?.required_documents?.length ? <ul>{consentPolicy.required_documents.map(document => <li key={document}>{document}</li>)}</ul> : <p>No additional documents are required.</p>}
+                            <label><input type="checkbox" checked={consentAcknowledged} onChange={event => setConsentAcknowledged(event.target.checked)} required /> I have read and acknowledge this disclaimer and the listed requirements.</label>
+                            {consentPolicy?.require_signature && <div className="form-group"><label htmlFor="consent-signature">Type your full name as your electronic signature</label><input id="consent-signature" value={signatureName} onChange={event => setSignatureName(event.target.value)} autoComplete="name" maxLength={160} required /></div>}
+                        </section>
                         <button type="button" onClick={() => setReviewing(false)}>Edit details</button>
                     </section>}
 
-                    <button type="submit" className="submit-btn" disabled={isSubmitting}>
+                    <button type="submit" className="submit-btn" disabled={isSubmitting || (reviewing && (!consentAcknowledged || (consentPolicy?.require_signature && !signatureName.trim())))}>
                         {isSubmitting ? 'Booking...' : reviewing ? 'Confirm Appointment' : 'Review appointment'}
                     </button>
                 </form>
