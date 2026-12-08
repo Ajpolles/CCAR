@@ -16,6 +16,33 @@
   margin-bottom: 18px;
 }
 
+.clinic-policy-back {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  min-height: 38px;
+  margin-bottom: 6px;
+  padding: 7px 11px;
+  border: 1px solid var(--ccars-line);
+  border-radius: 9px;
+  background: var(--ccars-surface);
+  color: var(--ccars-brand-strong);
+  font-size: .875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color .16s ease, border-color .16s ease;
+}
+
+.clinic-policy-back:hover {
+  border-color: #b6d8d5;
+  background: var(--ccars-brand-soft);
+}
+
+.clinic-policy-back:focus-visible {
+  outline: 3px solid rgba(17, 124, 120, .42);
+  outline-offset: 2px;
+}
+
 .clinic-policy-page .dashboard-header h1 {
   color: var(--ccars-ink);
   font-size: 1.7rem;

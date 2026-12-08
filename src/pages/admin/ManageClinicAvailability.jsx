@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
 import './ManageClinicAvailability.css';
@@ -196,6 +197,7 @@ export default function ManageClinicAvailability() {
 
     return <div className={`dashboard-container clinic-policy-page ${user?.role === 'super_admin' ? 'clinic-policy-standalone' : ''}`}>
         <header className="dashboard-header">
+            {user?.role === 'super_admin' && <Link className="clinic-policy-back" to="/super-admin/dashboard">← Back to dashboard</Link>}
             <h1>Clinic policy and permissions</h1>
             <p>Set clinic hours, booking rules, consent requirements, and staff access in one place.</p>
         </header>
