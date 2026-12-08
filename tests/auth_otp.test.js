@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import bcrypt from 'bcrypt';
 import pg from 'pg';
 import dotenv from 'dotenv';
 import { readFile } from 'node:fs/promises';
@@ -24,6 +25,25 @@ let pool;
 let server;
 let baseUrl;
 const sentCodes = [];
+
+const createLegacyUnverifiedLoginChallenge = async ({ studentNumber, firstName, email }) => {
+    const password = 'correct-horse-battery';
+    const passwordHash = await bcrypt.hash(password, 10);
+    await pool.query(
+        `INSERT INTO users (student_number, first_name, last_name, email, password_hash, role, email_verified_at)
+         VALUES ($1, $2, 'Student', $3, $4, 'student', NULL)`,
+        [studentNumber, firstName, email, passwordHash]
+    );
+    const response = await fetch(`${baseUrl}/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password })
+    });
+    assert.equal(response.status, 200);
+    const challenge = await response.json();
+    assert.equal(challenge.verification_required, true);
+    return challenge;
+};
 
 before(async () => {
     await adminPool.query(`CREATE DATABASE "${testDatabase}"`);
@@ -58,7 +78,7 @@ after(async () => {
     await adminPool.end();
 });
 
-test('registration requires OTP, verification enables login, and OTP cannot be reused', async () => {
+test('new registration is immediately verified and does not send an OTP', async () => {
     const register = await fetch(`${baseUrl}/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -68,52 +88,49 @@ test('registration requires OTP, verification enables login, and OTP cannot be r
         })
     });
     assert.equal(register.status, 201);
-    const challenge = await register.json();
-    assert.equal(challenge.verification_required, true);
-    assert.equal(sentCodes.length, 1);
+    const registered = await register.json();
+    assert.equal(registered.verification_required, undefined);
+    assert.ok(registered.token);
+    assert.equal(registered.user.role, 'student');
+    assert.equal(sentCodes.length, 0);
+    const storedAccount = await pool.query('SELECT email_verified_at FROM users WHERE email=$1', ['otp-student@example.test']);
+    assert.ok(storedAccount.rows[0].email_verified_at);
 
-    const loginBeforeVerify = await fetch(`${baseUrl}/login`, {
+    const loginAfterRegister = await fetch(`${baseUrl}/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email: 'otp-student@example.test', password: 'correct-horse-battery' })
     });
-    assert.equal(loginBeforeVerify.status, 200);
-    assert.equal((await loginBeforeVerify.json()).verification_required, true);
+    assert.equal(loginAfterRegister.status, 200);
+    const loggedIn = await loginAfterRegister.json();
+    assert.equal(loggedIn.verification_required, undefined);
+    assert.ok(loggedIn.token);
+});
 
+test('legacy unverified accounts can still complete OTP verification', async () => {
+    const challenge = await createLegacyUnverifiedLoginChallenge({
+        studentNumber: 'OTP-LEGACY', firstName: 'Legacy', email: 'otp-legacy@example.test'
+    });
+    const code = sentCodes.at(-1).code;
     const verified = await fetch(`${baseUrl}/verify`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ challenge_id: challenge.challenge_id, code: sentCodes[0].code })
+        body: JSON.stringify({ challenge_id: challenge.challenge_id, code })
     });
     assert.equal(verified.status, 200);
     assert.ok((await verified.json()).token);
-
     const replay = await fetch(`${baseUrl}/verify`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ challenge_id: challenge.challenge_id, code: sentCodes[0].code })
+        body: JSON.stringify({ challenge_id: challenge.challenge_id, code })
     });
     assert.equal(replay.status, 400);
-
-    const loginAfterVerify = await fetch(`${baseUrl}/login`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'otp-student@example.test', password: 'correct-horse-battery' })
-    });
-    assert.equal(loginAfterVerify.status, 200);
-    assert.ok((await loginAfterVerify.json()).token);
 });
 
 test('wrong OTP attempts are limited and expired OTPs are rejected', async () => {
-    const register = await fetch(`${baseUrl}/register`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-            student_number: 'OTP-002', first_name: 'Test', last_name: 'Expired',
-            email: 'otp-expired@example.test', password: 'correct-horse-battery'
-        })
+    const challenge = await createLegacyUnverifiedLoginChallenge({
+        studentNumber: 'OTP-002', firstName: 'Expired', email: 'otp-expired@example.test'
     });
-    const challenge = await register.json();
     const current = sentCodes.at(-1);
     const wrongValue = current.code === '999999' ? '000000' : '999999';
 
@@ -142,15 +159,9 @@ test('wrong OTP attempts are limited and expired OTPs are rejected', async () =>
 });
 
 test('resend rotates the code and enforces its cooldown', async () => {
-    const register = await fetch(`${baseUrl}/register`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-            student_number: 'OTP-003', first_name: 'Test', last_name: 'Resend',
-            email: 'otp-resend@example.test', password: 'correct-horse-battery'
-        })
+    const challenge = await createLegacyUnverifiedLoginChallenge({
+        studentNumber: 'OTP-003', firstName: 'Resend', email: 'otp-resend@example.test'
     });
-    const challenge = await register.json();
     const oldCode = sentCodes.at(-1).code;
     await pool.query("UPDATE account_verification_otps SET last_sent_at=CURRENT_TIMESTAMP - INTERVAL '61 seconds' WHERE challenge_id=$1", [challenge.challenge_id]);
 

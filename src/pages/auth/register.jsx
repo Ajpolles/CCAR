@@ -1,10 +1,11 @@
 import { apiFetch } from '../../services/api';
-import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useContext, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AuthContext } from '../../context/AuthContext';
 import './auth.css';
 
 export default function Register() {
-    const navigate = useNavigate();
+    const { login } = useContext(AuthContext);
     const [formData, setFormData] = useState({
         student_number: '', first_name: '', last_name: '', 
         email: '', password: '', confirmPassword: '', 
@@ -29,7 +30,7 @@ export default function Register() {
             const data = await res.json();
             
             if (!res.ok) throw new Error(data.error);
-            navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+            login(data);
         } catch (err) {
             setError(err.message);
         }

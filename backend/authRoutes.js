@@ -122,22 +122,22 @@ export const createAuthRouter = ({ pool, jwtSecret, sendEmail = sendVerification
             const passwordHash = await bcrypt.hash(password, 10);
             const { rows } = await client.query(
                 `INSERT INTO users (student_number, first_name, last_name, email, password_hash, role,
-                                    course, year_level, section, contact_number, is_active)
-                 VALUES ($1, $2, $3, $4, $5, 'student', $6, $7, $8, $9, TRUE)
-                 RETURNING user_id, email`,
+                                    course, year_level, section, contact_number, is_active, email_verified_at)
+                 VALUES ($1, $2, $3, $4, $5, 'student', $6, $7, $8, $9, TRUE, CURRENT_TIMESTAMP)
+                 RETURNING user_id AS id, first_name, last_name, email, role, student_number,
+                           position, course, year_level, section`,
                 [student_number.trim(), first_name.trim(), last_name.trim(), email.trim().toLowerCase(), passwordHash,
                     course?.trim() || null, year_level === undefined || year_level === null ? null : String(year_level).trim() || null,
                     section?.trim() || null, contact_number?.trim() || null]
             );
             const account = rows[0];
-            const challenge = await issueOrReuseOtp(client, { userId: account.user_id, email: account.email, jwtSecret, sendEmail });
             await client.query(
                 `INSERT INTO activity_logs (actor_id, actor_role, action, details)
                  VALUES ($1, 'student', 'student_registered', $2)`,
-                [account.user_id, JSON.stringify({ student_number: student_number.trim() })]
+                [account.id, JSON.stringify({ student_number: student_number.trim() })]
             );
             await client.query('COMMIT');
-            return res.status(201).json({ message: 'Registration received. Verify your email to continue.', verification_required: true, challenge_id: challenge.challenge_id });
+            return res.status(201).json({ message: 'Registration complete. You can now continue to CCAR.', ...toLoginResponse(account, jwtSecret) });
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
             if (error.code === '23505') return res.status(409).json({ error: 'Email or student number is already registered' });

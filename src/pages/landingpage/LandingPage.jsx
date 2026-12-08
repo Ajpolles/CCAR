@@ -86,7 +86,8 @@ export default function CCARSLandingPage() {
       
       if (!res.ok) throw new Error(data.error);
       
-      navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+      login(data);
+      setActiveModal(null);
     } catch (err) {
       setError(err.message);
     }
