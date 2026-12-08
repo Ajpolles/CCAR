@@ -15,3 +15,9 @@ test('staff routes use the Staff role and Super Admin receives only system setti
     assert.match(source, /path="\/super-admin\/appointment-types"/);
     assert.doesNotMatch(source, /allowedRoles=\{\['admin'\]\}/);
 });
+
+test('Staff appointment reports use the Staff-only appointment-type endpoint', async () => {
+    const source = await readFile(new URL('../src/pages/admin/AppointmentReports.jsx', import.meta.url), 'utf8');
+    assert.match(source, /apiFetch\('\/api\/admin\/appointment-types'/);
+    assert.doesNotMatch(source, /apiFetch\('\/api\/appointment-types'/);
+});
