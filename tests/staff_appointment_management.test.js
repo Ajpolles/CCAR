@@ -248,6 +248,11 @@ test('Staff appointment UI exposes creation, reassignment, and cancellation reas
     }
 });
 
+test('pending appointment details expose Accept and Reject actions together', () => {
+    assert.ok(/Accept appointment/.test(uiSource), 'expected Accept action in appointment details');
+    assert.ok(uiSource.includes('aria-label={`Reject appointment request for ${viewAppt.student_name'), 'expected a clearly named Reject action in appointment details');
+});
+
 test('Staff appointment lifecycle remains clinic-wide and audited', () => {
     assert.match(serverSource, /app\.get\('\/api\/admin\/appointments', authenticateToken, authorizeRole\(\['staff'\]\)/);
     assert.match(serverSource, /recordAppointmentEvent\(client,\s*\{[\s\S]*?actorId:\s*req\.user\.id,[\s\S]*?actorRole:\s*req\.user\.role/);

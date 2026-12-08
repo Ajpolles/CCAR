@@ -693,7 +693,7 @@ export default function ManageAppointments() {
                                                                 onClick={() => updateStatus(appt.id, 'confirmed')}
                                                                 disabled={updatingId === appt.id}
                                                             >
-                                                                Confirm
+                                                                Accept
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -966,7 +966,20 @@ export default function ManageAppointments() {
                                 }}
                                 disabled={updatingId === viewAppt.id}
                             >
-                                {updatingId === viewAppt.id ? 'Confirming...' : 'Confirm appointment'}
+                                {updatingId === viewAppt.id ? 'Accepting...' : 'Accept appointment'}
+                            </button>}
+                            {String(viewAppt.status || '').toLowerCase() === 'pending' && <button
+                                type="button"
+                                className="action-view-btn"
+                                aria-label={`Reject appointment request for ${viewAppt.student_name || 'student'}`}
+                                style={{ background: '#64748b', color: 'white', borderColor: '#64748b', padding: '8px 16px' }}
+                                onClick={() => {
+                                    setRejectAppt(viewAppt);
+                                    setRejectionReason('');
+                                    setViewAppt(null);
+                                }}
+                            >
+                                Reject appointment
                             </button>}
                             <button type="button" className="action-view-btn" style={{ background: '#35b1ef', color: 'white', borderColor: '#64838b', padding: '8px 16px' }} onClick={() => setViewAppt(null)}>Close</button>
                         </div>
