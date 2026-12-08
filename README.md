@@ -1,14 +1,19 @@
 # CCAR
 A web-based platform where students and staff can book clinic appointments online, while clinic staff manage schedules and maintain basic health records. The system provides a centralized way to organize consultations and reduce walk-in congestion at the campus clinic.
+
 ## Database setup
 
-`backend/schema.sql` is the complete schema for a new, empty PostgreSQL database. Configure the backend connection in `backend/.env`, then apply the schema to that empty database before starting the server. The server does not change the database schema at startup. This repository has no automatic migration runner or upgrade scripts; do not point a current deployment at an older database schema without first planning and verifying its upgrade and backup.
+`backend/schema.sql` is the single authoritative schema for a new, empty PostgreSQL database. Configure the connection in `backend/.env`, create an empty database, then apply `backend/schema.sql` before starting the server. The server does not alter the schema at startup.
 
-For an existing database, apply the reviewed SQL files in `backend/migrations/` after taking a backup. The application does not apply migrations automatically. Email verification requires SMTP settings in `backend/.env`: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM`. SMTP must support TLS; registration and verification fail closed when email delivery is unavailable. Appointment notifications remain in-app by default. Set `NOTIFICATION_EMAIL_ENABLED=true` with those SMTP settings to queue email copies for users with verified email addresses. A retrying outbox sends them without including consultation reasons.
+For an existing installation using the current normalized CCARS `users` table, take and verify a restorable backup, test the upgrade against a staging copy, then apply the numbered files in `backend/migrations/` one at a time in ascending order. Each migration owns a transaction and must be applied only once. If an installation has already applied migrations from a feature branch or backup, inspect its catalog and apply only the migrations that are still pending. The repository has no automatic migration runner or migration ledger; do not run these scripts against an older legacy schema or production database without a reviewed upgrade plan.
+
+Email verification requires SMTP settings in `backend/.env`: `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM`. SMTP must support TLS; registration and verification fail closed when email delivery is unavailable. Appointment notifications remain in-app by default. Set `NOTIFICATION_EMAIL_ENABLED=true` with those SMTP settings to queue email copies for users with verified email addresses. The retrying outbox sends them without including consultation reasons.
+
+The schema includes versioned clinic and appointment-type consent policy structures, immutable acknowledgment snapshots, structured document requirements, patient document storage, in-app notifications, and an email outbox. The existing booking flow continues to use the legacy global consent policy for compatibility; the versioned policy-management and patient-document structures require their corresponding management/upload endpoints before those workflows are available. PostgreSQL is the application's database connector; SMS and external file-storage connectors are not configured here.
 
 ## Tests
 
-Run `npm test` for authentication and OTP verification checks. The database tests create uniquely named disposable PostgreSQL databases and drop them afterward; they do not insert data into the configured application database. The configured database user must have permission to create and drop databases for these tests.
+Run `npm test` for authentication, OTP, appointment, notification, privacy, and schema/upgrade checks. Integration tests create and drop disposable test databases; the schema test creates and drops temporary schemas. Point the database test connection in `backend/.env` at a non-production PostgreSQL instance with permission to create and drop databases and schemas. Tests do not modify application records.
 
 ## Appointment lifecycle
 

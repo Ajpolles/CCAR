@@ -1,8 +1,3 @@
-<<<<<<< HEAD
-﻿node_modules/
-.env
-dist/
-=======
 # Logs
 logs
 *.log
@@ -12,30 +7,29 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
+# Dependencies and build output
+node_modules/
+dist/
+dist-ssr/
 *.local
-
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
-.idea
-.DS_Store
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
 
 # Environment variables and secrets
 .env
 .env.*
 backend/.env
 
-# Database Backups
+# Database backups
 backups/
 *.dump
 *.bak
 
->>>>>>> be6bde7318433c6af7cbebad6cc0bd875397204d
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
