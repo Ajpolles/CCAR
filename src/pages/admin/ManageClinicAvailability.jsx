@@ -154,6 +154,10 @@ export default function ManageClinicAvailability() {
         } catch (reason) { setError(reason.message); }
     };
 
+    const selectAllClinicalPermissions = userId => setClinicalPermissions(items => items.map(item => item.user_id === userId
+        ? { ...item, can_view_records: true, can_document: true, can_finalize: true }
+        : item));
+
     const saveAppointmentPolicy = async event => {
         event.preventDefault();
         setError('');
@@ -275,6 +279,7 @@ export default function ManageClinicAvailability() {
                     ...(key === 'can_view_records' && !event.target.checked ? { can_document: false, can_finalize: false } : {}),
                     ...(key === 'can_document' && !event.target.checked ? { can_finalize: false } : {})
                 } : item))} /> {label}</label>)}
+                <button type="button" onClick={() => selectAllClinicalPermissions(staff.user_id)}>Select all permissions</button>
                 <label className="clinical-permission-reason">Reason for permission change<input maxLength={1000} value={staff.permission_reason || ''} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? { ...item, permission_reason: event.target.value } : item))} required /></label>
                 <button type="button" onClick={() => saveClinicalPermissions(staff)}>Save access</button>
                 <small className="clinical-permission-meta">Last updated {staff.updated_at ? new Date(staff.updated_at).toLocaleString() : 'Never'}{staff.granted_by_first_name ? ` by ${staff.granted_by_first_name} ${staff.granted_by_last_name}` : ''}</small>
