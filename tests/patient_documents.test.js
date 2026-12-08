@@ -23,10 +23,10 @@ before(async () => {
         password: process.env.DB_PASSWORD, port: Number(process.env.DB_PORT) || 5432 });
     await pool.query(await readFile(new URL('../backend/schema.sql', import.meta.url), 'utf8'));
     await pool.query(await readFile(new URL('../backend/migrations/005_patient_documents.sql', import.meta.url), 'utf8'));
-    studentId = (await pool.query(`INSERT INTO users (first_name,last_name,email,password_hash,role,student_number,email_verified_at)
-        VALUES ('Patient','Student','patient@example.test','unused','student','DOC-001',CURRENT_TIMESTAMP) RETURNING user_id`)).rows[0].user_id;
-    uploadedBy = (await pool.query(`INSERT INTO users (first_name,last_name,email,password_hash,role,email_verified_at)
-        VALUES ('Clinic','Staff','staff@example.test','unused','admin',CURRENT_TIMESTAMP) RETURNING user_id`)).rows[0].user_id;
+    studentId = (await pool.query(`INSERT INTO users (first_name,last_name,email,password_hash,role,student_number)
+        VALUES ('Patient','Student','patient@example.test','unused','student','DOC-001') RETURNING user_id`)).rows[0].user_id;
+    uploadedBy = (await pool.query(`INSERT INTO users (first_name,last_name,email,password_hash,role)
+        VALUES ('Clinic','Staff','staff@example.test','unused','admin') RETURNING user_id`)).rows[0].user_id;
 });
 
 after(async () => {

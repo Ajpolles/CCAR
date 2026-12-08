@@ -25,13 +25,13 @@ before(async () => {
     });
     await pool.query(await (await import('node:fs/promises')).readFile(new URL('../backend/schema.sql', import.meta.url), 'utf8'));
     const admin = await pool.query(
-        `INSERT INTO users (first_name, last_name, email, password_hash, role, email_verified_at)
-         VALUES ('Clinic', 'Admin', 'admin@example.test', 'unused', 'admin', CURRENT_TIMESTAMP) RETURNING user_id`
+        `INSERT INTO users (first_name, last_name, email, password_hash, role)
+         VALUES ('Clinic', 'Admin', 'admin@example.test', 'unused', 'admin') RETURNING user_id`
     );
     clinicAdminId = admin.rows[0].user_id;
     const student = await pool.query(
-        `INSERT INTO users (first_name, last_name, email, password_hash, role, student_number, contact_number, email_verified_at)
-         VALUES ('Private', 'Student', 'student@example.test', 'unused', 'student', 'PRIV-001', '555-0100', CURRENT_TIMESTAMP)
+        `INSERT INTO users (first_name, last_name, email, password_hash, role, student_number, contact_number)
+         VALUES ('Private', 'Student', 'student@example.test', 'unused', 'student', 'PRIV-001', '555-0100')
          RETURNING user_id`
     );
     await pool.query(

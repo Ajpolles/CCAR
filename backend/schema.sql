@@ -17,24 +17,11 @@ CREATE TABLE users (
     position VARCHAR,
     contact_number VARCHAR,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    email_verified_at TIMESTAMP WITH TIME ZONE,
     created_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT users_role_check CHECK (role IN ('student', 'admin', 'super_admin')),
     CONSTRAINT users_student_number_required CHECK (role <> 'student' OR student_number IS NOT NULL)
-);
-
-CREATE TABLE account_verification_otps (
-    user_id INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
-    challenge_id UUID NOT NULL UNIQUE,
-    code_hash CHAR(64) NOT NULL,
-    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
-    sent_window_started_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    sent_count SMALLINT NOT NULL DEFAULT 1 CHECK (sent_count BETWEEN 1 AND 5),
-    last_sent_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE staff_schedules (

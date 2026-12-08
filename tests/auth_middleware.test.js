@@ -18,9 +18,9 @@ const startServer = async account => {
 
 const token = jwt.sign({ user_id: 12, role: 'student' }, secret);
 
-test('verified active accounts can access protected routes', async () => {
+test('active accounts can access protected routes without an email verification field', async () => {
     const { server, url } = await startServer({
-        user_id: 12, role: 'student', is_active: true, email_verified_at: new Date(),
+        user_id: 12, role: 'student', is_active: true,
         first_name: 'Test', last_name: 'User', email: 'student@example.test'
     });
     try {
@@ -31,15 +31,15 @@ test('verified active accounts can access protected routes', async () => {
     }
 });
 
-test('unverified accounts cannot access protected routes even with an existing token', async () => {
+test('inactive accounts remain blocked independently of email verification', async () => {
     const { server, url } = await startServer({
-        user_id: 12, role: 'student', is_active: true, email_verified_at: null,
+        user_id: 12, role: 'student', is_active: false,
         first_name: 'Test', last_name: 'User', email: 'student@example.test'
     });
     try {
         const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
-        assert.equal(response.status, 403);
-        assert.match((await response.json()).error, /verification/i);
+        assert.equal(response.status, 401);
+        assert.match((await response.json()).error, /inactive/i);
     } finally {
         await new Promise(resolve => server.close(resolve));
     }

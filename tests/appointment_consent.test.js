@@ -64,8 +64,8 @@ after(async () => {
 
 test('migration seeds consent policy and acknowledgment keeps an immutable appointment snapshot', async () => {
     const student = await pool.query(
-        `INSERT INTO users (first_name, last_name, email, password_hash, role, student_number, email_verified_at)
-         VALUES ('Alex', 'Student', 'alex@example.test', 'unused', 'student', 'CONSENT-001', CURRENT_TIMESTAMP) RETURNING user_id`
+        `INSERT INTO users (first_name, last_name, email, password_hash, role, student_number)
+         VALUES ('Alex', 'Student', 'alex@example.test', 'unused', 'student', 'CONSENT-001') RETURNING user_id`
     );
     const appointment = await pool.query(
         `INSERT INTO appointments (reference_number, user_id, appointment_date, appointment_time, reason)

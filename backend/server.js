@@ -7,8 +7,7 @@ import { randomUUID } from 'node:crypto';
 import process from 'node:process';
 import { Buffer } from 'node:buffer';
 import { authorizeRole, createAuthenticateToken } from './auth.js';
-import { createAuthRouter, issueOrReuseOtp } from './authRoutes.js';
-import { sendVerificationEmail } from './otpMailer.js';
+import { createAuthRouter } from './authRoutes.js';
 import { auditClinicalRecordRead, getAdminAppointments } from './clinicalPrivacy.js';
 import { persistConsentAcknowledgment, validateConsentAcknowledgment } from './appointmentConsent.js';
 import { buildBookingNotification, buildStatusNotification } from './appointmentNotifications.js';
@@ -800,7 +799,7 @@ app.patch('/api/admin/waiting-queue/:entryId/status', authenticateToken, authori
     }
 });
 
-app.use('/api/auth', createAuthRouter({ pool, jwtSecret: JWT_SECRET, sendEmail: sendVerificationEmail }));
+app.use('/api/auth', createAuthRouter({ pool, jwtSecret: JWT_SECRET }));
 
 app.get('/api/auth/me', authenticateToken, (req, res) => {
     const {
@@ -864,27 +863,21 @@ const updateOwnProfile = (role) => async (req, res) => {
         }
         const normalizedEmail = email.trim().toLowerCase();
         const emailChanged = existing.rows[0].email.toLowerCase() !== normalizedEmail;
-        if (emailChanged) await client.query('DELETE FROM account_verification_otps WHERE user_id=$1', [req.user.id]);
         const { rows } = await client.query(
             `UPDATE users SET first_name=$1, last_name=$2, email=$3,
-                    email_verified_at=CASE WHEN lower(email)<>$3 THEN NULL ELSE email_verified_at END,
                     contact_number=$4,
                     position=CASE WHEN $5::boolean THEN $6 ELSE position END, updated_at=CURRENT_TIMESTAMP
              WHERE user_id=$7 AND role=$8
              RETURNING user_id AS id, first_name, last_name, email, student_number, course, year_level, section,
                        position, contact_number, role, is_active, created_by, created_at, updated_at`,
             [first_name.trim(), last_name.trim(), normalizedEmail, optionalText(contact_number), role === 'admin', optionalText(position), req.user.id, role]);
-        const challenge = emailChanged ? await issueOrReuseOtp(client, {
-            userId: req.user.id, email: normalizedEmail, jwtSecret: JWT_SECRET, sendEmail: sendVerificationEmail
-        }) : null;
         await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'profile_updated', $3)`,
             [req.user.id, role, JSON.stringify({ user_id: req.user.id, email_changed: emailChanged })]);
         await client.query('COMMIT');
-        res.json({ ...rows[0], name: fullName(rows[0]), verification_required: emailChanged, challenge_id: challenge?.challenge_id });
+        res.json({ ...rows[0], name: fullName(rows[0]) });
     } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         if (error.code === '23505') return res.status(409).json({ error: 'Email is already registered' });
-        if (error.code === 'OTP_EMAIL_UNAVAILABLE') return res.status(503).json({ error: 'Email verification is temporarily unavailable. Your profile was not changed.' });
         if (error.status) return res.status(error.status).json({ error: error.message });
         handleError(res, `Updating ${role} profile`, error);
     } finally {
@@ -3941,13 +3934,9 @@ const updateManagedAccount = (role) => async (req, res) => {
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Account not found' });
         }
-        if (existing.rows[0].email.toLowerCase() !== body.email.trim().toLowerCase()) {
-            await client.query('DELETE FROM account_verification_otps WHERE user_id=$1', [Number(req.params.id)]);
-        }
         const updated = await client.query(
-            `UPDATE users SET ${assignments},
-                    email_verified_at=CASE WHEN lower(email)<>$3 THEN NULL ELSE email_verified_at END,
-                    updated_at=CURRENT_TIMESTAMP WHERE user_id=${idParameter} AND role='${role}'
+            `UPDATE users SET ${assignments}, updated_at=CURRENT_TIMESTAMP
+             WHERE user_id=${idParameter} AND role='${role}'
              RETURNING user_id AS id, first_name, last_name, email, student_number, course, year_level, section,
                        position, contact_number, is_active, created_by, created_at, updated_at`, values);
         await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, $3, $4)`,

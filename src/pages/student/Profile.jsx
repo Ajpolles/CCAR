@@ -1,13 +1,11 @@
 import { apiFetch } from '../../services/api';
 import { useEffect, useState, useContext } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { User, Mail, Phone, BookOpen, Hash } from 'lucide-react';
 import './Dashboard.css';
 
 export default function Profile() {
     const { user, updateUser } = useContext(AuthContext);
-    const navigate = useNavigate();
     const [profile, setProfile] = useState(null);
     const [form, setForm] = useState({});
     const [editing, setEditing] = useState(false);
@@ -55,10 +53,6 @@ export default function Profile() {
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data?.error || 'Could not save profile');
-            if (data.verification_required) {
-                navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
-                return;
-            }
             setProfile(data);
             setForm({ first_name: data.first_name || '', last_name: data.last_name || '', email: data.email || '', contact_number: data.contact_number || '' });
             updateUser?.(data);

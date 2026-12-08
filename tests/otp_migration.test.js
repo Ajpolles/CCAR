@@ -36,12 +36,23 @@ after(async () => {
     await adminPool.end();
 });
 
-test('OTP migration preserves existing accounts as verified and is repeatable', async () => {
-    const migration = await readFile(new URL('../backend/migrations/001_email_verification_otp.sql', import.meta.url), 'utf8');
+test('verification cleanup preserves accounts while removing only OTP storage', async () => {
+    const createOtp = await readFile(new URL('../backend/migrations/001_email_verification_otp.sql', import.meta.url), 'utf8');
+    await pool.query(createOtp);
+    await pool.query(`INSERT INTO account_verification_otps
+        (user_id, challenge_id, code_hash, expires_at, sent_window_started_at, last_sent_at)
+        VALUES (1, '00000000-0000-0000-0000-000000000001', repeat('a', 64), CURRENT_TIMESTAMP,
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`);
+
+    const migration = await readFile(new URL('../backend/migrations/008_remove_email_verification_otp.sql', import.meta.url), 'utf8');
     await pool.query(migration);
     await pool.query(migration);
-    const { rows } = await pool.query('SELECT email_verified_at FROM users WHERE email=$1', ['existing@example.test']);
-    assert.ok(rows[0].email_verified_at);
+    const { rows } = await pool.query('SELECT email, created_at FROM users WHERE email=$1', ['existing@example.test']);
+    assert.equal(rows.length, 1);
+    assert.ok(rows[0].created_at);
     const otpTable = await pool.query("SELECT to_regclass('account_verification_otps') AS table_name");
-    assert.equal(otpTable.rows[0].table_name, 'account_verification_otps');
+    assert.equal(otpTable.rows[0].table_name, null);
+    const verificationColumn = await pool.query(`SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='users' AND column_name='email_verified_at'`);
+    assert.equal(verificationColumn.rowCount, 0);
 });

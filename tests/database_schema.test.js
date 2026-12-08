@@ -52,7 +52,7 @@ after(async () => {
     await adminPool.end();
 });
 
-test('fresh schema contains current CCAR and planned OTP, consent, and document structures', async () => {
+test('fresh schema contains current CCAR consent, notification, and document structures without OTP', async () => {
     await freshPool.query(await readSql('backend/schema.sql'));
     const { rows } = await freshPool.query(
         `SELECT table_name FROM information_schema.tables
@@ -61,23 +61,21 @@ test('fresh schema contains current CCAR and planned OTP, consent, and document 
     const tables = new Set(rows.map(row => row.table_name));
     const requiredTables = [
         'users', 'appointments', 'appointment_types', 'notifications', 'activity_logs',
-        'account_verification_otps', 'clinic_appointment_consent_policy',
+        'clinic_appointment_consent_policy',
         'appointment_consent_acknowledgments', 'appointment_consent_policies',
         'appointment_consent_policy_versions', 'appointment_consent_document_requirements',
         'appointment_consent_policy_audit', 'notification_email_outbox', 'patient_documents'
     ];
     for (const table of requiredTables) assert.ok(tables.has(table), `missing table ${table}`);
-    assert.equal(tables.size, 35, 'fresh schema should have 35 authoritative application tables');
+    assert.equal(tables.size, 34, 'fresh schema should have 34 application tables after OTP removal');
 
     const columns = await freshPool.query(
         `SELECT table_name, column_name FROM information_schema.columns
          WHERE table_schema=current_schema()`
     );
-    assert.equal(columns.rowCount, 333, 'fresh schema should contain all 333 authoritative columns');
+    assert.equal(columns.rowCount, 323, 'fresh schema should contain all 323 application columns after OTP removal');
     const columnNames = new Set(columns.rows.map(row => `${row.table_name}.${row.column_name}`));
     for (const column of [
-        'users.email_verified_at',
-        'account_verification_otps.code_hash',
         'appointment_consent_policies.appointment_type_id',
         'appointment_consent_policy_versions.status',
         'appointment_consent_document_requirements.requires_upload',
@@ -106,7 +104,6 @@ test('fresh schema contains current CCAR and planned OTP, consent, and document 
     const constraintNames = new Set(constraints.rows.map(row => `${row.table_name}.${row.constraint_name}`));
     for (const constraint of [
         'users.users_pkey',
-        'account_verification_otps.account_verification_otps_user_id_fkey',
         'appointment_consent_policies.appointment_consent_policy_scope_target_check',
         'appointment_consent_policy_versions.appointment_consent_policy_version_key',
         'appointment_consent_acknowledgments.appointment_consent_acknowledgments_appointment_id_key',
@@ -193,8 +190,11 @@ test('numbered migrations preserve existing accounts, appointments, and consent 
             '[{"name":"Student ID","mandatory":true,"method":"physical"},{"name":"Referral letter","optional":true,"active":false},{"name":"   "}]'::jsonb,
             'Existing Student');
     `);
-    await upgradePool.query(await readSql('backend/migrations/006_scoped_consent_policies.sql'));
-    await upgradePool.query(await readSql('backend/migrations/007_patient_documents_size_guard.sql'));
+    for (const migration of [
+        '006_scoped_consent_policies.sql',
+        '007_patient_documents_size_guard.sql',
+        '008_remove_email_verification_otp.sql'
+    ]) await upgradePool.query(await readSql(`backend/migrations/${migration}`));
     await assert.rejects(
         upgradePool.query("UPDATE appointment_consent_acknowledgments SET disclaimer_snapshot='tampered' WHERE appointment_id=1"),
         /appointment consent acknowledgments are immutable/
@@ -204,8 +204,8 @@ test('numbered migrations preserve existing accounts, appointments, and consent 
         /appointment consent acknowledgments are immutable/
     );
 
-    const account = await upgradePool.query('SELECT email_verified_at FROM users WHERE user_id=1');
-    assert.ok(account.rows[0].email_verified_at, 'existing account should remain verified');
+    const account = await upgradePool.query('SELECT user_id FROM users WHERE user_id=1');
+    assert.equal(account.rowCount, 1, 'existing account should be preserved');
     const appointment = await upgradePool.query('SELECT reason FROM appointments WHERE id=1');
     assert.equal(appointment.rows[0].reason, 'existing reason');
     const acknowledgment = await upgradePool.query(
@@ -242,7 +242,7 @@ test('numbered migrations preserve existing accounts, appointments, and consent 
     assert.equal(messageType.rows[0].character_maximum_length, 6000);
 
     const migratedTables = [
-        'account_verification_otps', 'clinic_appointment_consent_policy',
+        'clinic_appointment_consent_policy',
         'appointment_consent_acknowledgments', 'appointment_consent_policies',
         'appointment_consent_policy_versions', 'appointment_consent_document_requirements',
         'appointment_consent_policy_audit', 'notification_email_outbox', 'patient_documents'
