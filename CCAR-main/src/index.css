@@ -1,0 +1,53 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+  color-scheme: light;
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --ccars-brand: #0f5132;
+  --ccars-brand-strong: #0a3b24;
+  --ccars-brand-soft: #e7f4ee;
+  --ccars-charcoal: #1c1e21;
+  --ccars-ink: #181a1f;
+  --ccars-muted: #68707d;
+  --ccars-subtle: #98a1ae;
+  --ccars-line: #eaedf1;
+  --ccars-canvas: #f5f6f8;
+  --ccars-surface: #ffffff;
+  --ccars-success: #0f5132;
+  --ccars-warning: #d97706;
+  --ccars-danger: #dc2626;
+  --ccars-danger-soft: #fef2f2;
+  --ccars-info: #4f46e5;
+  --ccars-radius: 18px;
+  --ccars-shadow: 0 6px 24px rgba(15, 23, 42, 0.045);
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  width: 100%;
+  min-height: 100vh;
+  background-color: var(--ccars-canvas);
+  color: var(--ccars-ink);
+  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, select, textarea { font: inherit; }
+button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid rgba(15, 81, 50, 0.35); outline-offset: 2px; }
+::selection { background: #bfe3d1; color: #0a3b24; }
+
+button, [role="button"] {
+  transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+}
+button:disabled, input:disabled, select:disabled, textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
