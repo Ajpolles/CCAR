@@ -17,6 +17,9 @@ export default function ManageClinicAvailability() {
     const [affectedAppointments, setAffectedAppointments] = useState([]);
     const [attendancePolicy, setAttendancePolicy] = useState({ self_checkin_enabled: false, timezone: '', opens_minutes_before: '', closes_minutes_after: '' });
     const [clinicalPermissions, setClinicalPermissions] = useState([]);
+    const [selectedClinicalStaffIds, setSelectedClinicalStaffIds] = useState([]);
+    const [bulkClinicalPermissions, setBulkClinicalPermissions] = useState({ can_view_records: false, can_document: false, can_finalize: false });
+    const [bulkClinicalPermissionReason, setBulkClinicalPermissionReason] = useState('');
     const [consentPolicy, setConsentPolicy] = useState({ version: 1, disclaimer_text: '', required_documents: [], require_signature: false });
     const [appointmentPolicy, setAppointmentPolicy] = useState({
         pending_requests_reserve_capacity: true, pending_expiration_minutes: '',
@@ -154,6 +157,55 @@ export default function ManageClinicAvailability() {
         } catch (reason) { setError(reason.message); }
     };
 
+    const updateClinicalStaffSelection = ids => {
+        setSelectedClinicalStaffIds(ids);
+        setBulkClinicalPermissionReason('');
+        const firstSelected = clinicalPermissions.find(staff => ids.includes(staff.user_id));
+        if (firstSelected) {
+            setBulkClinicalPermissions({
+                can_view_records: firstSelected.can_view_records,
+                can_document: firstSelected.can_document,
+                can_finalize: firstSelected.can_finalize
+            });
+        }
+    };
+
+    const saveBulkClinicalPermissions = async event => {
+        event.preventDefault();
+        setError('');
+        setMessage('');
+        try {
+            const response = await apiFetch('/api/admin/clinical-permissions/bulk', {
+                method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify({
+                    user_ids: selectedClinicalStaffIds,
+                    ...bulkClinicalPermissions,
+                    reason: bulkClinicalPermissionReason
+                })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Could not save bulk clinical permissions.');
+            setMessage(`Clinical access updated for ${data.updated} staff accounts.`);
+            updateClinicalStaffSelection([]);
+            await load();
+        } catch (reason) { setError(reason.message); }
+    };
+
+    const updateBulkClinicalPermission = (key, checked) => setBulkClinicalPermissions(current => ({
+        ...current,
+        [key]: checked,
+        ...(key === 'can_view_records' && !checked ? { can_document: false, can_finalize: false } : {}),
+        ...(key === 'can_document' && !checked ? { can_finalize: false } : {}),
+        ...(key === 'can_document' && checked ? { can_view_records: true } : {}),
+        ...(key === 'can_finalize' && checked ? { can_view_records: true, can_document: true } : {})
+    }));
+
+    const selectedClinicalStaff = clinicalPermissions.filter(staff => selectedClinicalStaffIds.includes(staff.user_id));
+    const allClinicalStaffSelected = clinicalPermissions.length > 0 && selectedClinicalStaff.length === clinicalPermissions.length;
+    const selectedClinicalPermissionsDiffer = selectedClinicalStaff.length > 1 && [
+        'can_view_records', 'can_document', 'can_finalize'
+    ].some(key => selectedClinicalStaff.some(staff => staff[key] !== selectedClinicalStaff[0][key]));
+
     const saveAppointmentPolicy = async event => {
         event.preventDefault();
         setError('');
@@ -263,8 +315,36 @@ export default function ManageClinicAvailability() {
         {user?.role === 'super_admin' && <section id="clinical-access" className="section-card clinic-policy-section">
             <div className="clinic-policy-section-heading"><h2>Clinical record access</h2>
                 <p>Administrative roles do not grant clinical access. Assign access only to staff authorized by clinic policy; every change is audited.</p></div>
-            {clinicalPermissions.length === 0 ? <p className="clinic-policy-empty">No active clinic staff accounts.</p> : <div className="clinical-permission-list">{clinicalPermissions.map(staff => <fieldset className="clinical-permission-card" key={staff.user_id}>
+            {clinicalPermissions.length === 0 ? <p className="clinic-policy-empty">No active clinic staff accounts.</p> : <>
+                <div className="clinical-permission-toolbar">
+                    <p>{selectedClinicalStaff.length} of {clinicalPermissions.length} staff selected</p>
+                    <button type="button" onClick={() => updateClinicalStaffSelection(allClinicalStaffSelected ? [] : clinicalPermissions.map(staff => staff.user_id))}>
+                        {allClinicalStaffSelected ? 'Clear selection' : 'Select all'}
+                    </button>
+                </div>
+                {selectedClinicalStaff.length > 0 && <form className="clinical-permission-bulk-form" onSubmit={saveBulkClinicalPermissions}>
+                    <div className="clinical-permission-bulk-heading">
+                        <h3>Update {selectedClinicalStaff.length} selected account{selectedClinicalStaff.length === 1 ? '' : 's'}</h3>
+                        <p>These settings replace clinical permissions for every selected account.</p>
+                        {selectedClinicalPermissionsDiffer && <p className="clinical-permission-mixed-note" role="status">The selected accounts currently have different permissions. Saving applies the settings shown below to all of them.</p>}
+                    </div>
+                    <div className="clinical-permission-bulk-options">
+                        {[
+                            ['can_view_records', 'View clinical records'],
+                            ['can_document', 'Write consultation drafts'],
+                            ['can_finalize', 'Finalize and amend records']
+                        ].map(([key, label]) => <label className="clinical-permission-toggle" key={key}>
+                            <input type="checkbox" checked={bulkClinicalPermissions[key]} onChange={event => updateBulkClinicalPermission(key, event.target.checked)} /> {label}
+                        </label>)}
+                    </div>
+                    <label className="clinical-permission-reason">Reason for permission change<input maxLength={1000} value={bulkClinicalPermissionReason} onChange={event => setBulkClinicalPermissionReason(event.target.value)} required /></label>
+                    <button type="submit">Apply to {selectedClinicalStaff.length} selected</button>
+                </form>}
+                <div className="clinical-permission-list">{clinicalPermissions.map(staff => <fieldset className="clinical-permission-card" key={staff.user_id}>
                 <legend>{staff.first_name} {staff.last_name} {staff.position ? `· ${staff.position}` : ''}</legend>
+                <label className="clinical-permission-select"><input type="checkbox" checked={selectedClinicalStaffIds.includes(staff.user_id)} onChange={event => updateClinicalStaffSelection(event.target.checked
+                    ? [...selectedClinicalStaffIds, staff.user_id]
+                    : selectedClinicalStaffIds.filter(id => id !== staff.user_id))} /> Include in bulk update</label>
                 {[
                     ['can_view_records', 'View clinical records'],
                     ['can_document', 'Write consultation drafts'],
@@ -278,7 +358,8 @@ export default function ManageClinicAvailability() {
                 <label className="clinical-permission-reason">Reason for permission change<input maxLength={1000} value={staff.permission_reason || ''} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? { ...item, permission_reason: event.target.value } : item))} required /></label>
                 <button type="button" onClick={() => saveClinicalPermissions(staff)}>Save access</button>
                 <small className="clinical-permission-meta">Last updated {staff.updated_at ? new Date(staff.updated_at).toLocaleString() : 'Never'}{staff.granted_by_first_name ? ` by ${staff.granted_by_first_name} ${staff.granted_by_last_name}` : ''}</small>
-            </fieldset>)}</div>}
+            </fieldset>)}</div>
+            </>}
         </section>}
         <section id="booking-policy" className="section-card form-card clinic-policy-section">
             <div className="clinic-policy-section-heading"><h2>Appointment booking and reminder policy</h2>

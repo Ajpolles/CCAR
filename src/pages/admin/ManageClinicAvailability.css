@@ -328,6 +328,76 @@
   gap: 12px;
 }
 
+.clinical-permission-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.clinical-permission-toolbar p {
+  margin: 0;
+  color: var(--ccars-muted);
+  font-size: .9rem;
+}
+
+.clinical-permission-bulk-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 16px;
+  border: 1px solid #c8e3e0;
+  border-radius: 10px;
+  background: var(--ccars-brand-soft);
+}
+
+.clinical-permission-bulk-heading,
+.clinical-permission-bulk-options {
+  grid-column: 1 / -1;
+}
+
+.clinical-permission-bulk-heading h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.clinical-permission-bulk-heading p {
+  margin: 4px 0 0;
+  color: var(--ccars-muted);
+  font-size: .875rem;
+  line-height: 1.45;
+}
+
+.clinical-permission-bulk-heading .clinical-permission-mixed-note {
+  color: #76520a;
+}
+
+.clinical-permission-bulk-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.clinical-permission-select {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--ccars-brand-strong);
+  font-size: .85rem;
+  font-weight: 600;
+}
+
+.clinical-permission-select input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ccars-brand);
+}
+
 .clinical-permission-card {
   display: grid;
   min-width: 0;
@@ -436,6 +506,10 @@
   }
 
   .clinic-policy-page .policy-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .clinical-permission-bulk-form {
     grid-template-columns: minmax(0, 1fr);
   }
 

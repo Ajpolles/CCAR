@@ -16,6 +16,7 @@ import { isNotificationEmailEnabled, sendNotificationEmail } from './notificatio
 import { createNotification as saveNotification } from './notifications.js';
 import { scheduleRestrictionError, validSchedulingRestrictions } from './schedulingRestrictions.js';
 import { insertPatientDocument, MAX_PATIENT_DOCUMENT_BYTES, validatePatientDocument } from './patientDocuments.js';
+import { updateClinicalPermissionsForUsers, validateClinicalPermissionBulkRequest } from './clinicalPermissions.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -417,6 +418,24 @@ app.get('/api/admin/clinical-permissions', authenticateToken, authorizeRole(['su
         res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching clinical access settings', error);
+    }
+});
+
+app.post('/api/admin/clinical-permissions/bulk', authenticateToken, authorizeRole(['super_admin']), async (req, res) => {
+    let request;
+    try {
+        request = validateClinicalPermissionBulkRequest(req.body);
+    } catch (error) {
+        return res.status(400).json({ error: error.message });
+    }
+    try {
+        const result = await updateClinicalPermissionsForUsers(pool, { ...request, changedBy: req.user.id });
+        res.json(result);
+    } catch (error) {
+        if (error.code === 'CLINICAL_PERMISSION_TARGET_NOT_FOUND') {
+            return res.status(404).json({ error: error.message });
+        }
+        handleError(res, 'Updating bulk clinical access permissions', error);
     }
 });
 
