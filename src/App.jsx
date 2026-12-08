@@ -111,7 +111,6 @@ function App() {
                     {/* Super Admin Routes */}
                     <Route element={<RoleProtectedRoute allowedRoles={['super_admin']} />}>
                         <Route path="/super-admin/dashboard" element={<SuperAdminDashboard />} />
-                        <Route path="/super-admin/clinic-availability" element={<ManageClinicAvailability />} />
                     </Route>
 
                     <Route path="/unauthorized" element={<h1>403 - Access Denied</h1>} />

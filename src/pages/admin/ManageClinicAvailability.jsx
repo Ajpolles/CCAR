@@ -14,7 +14,6 @@ export default function ManageClinicAvailability() {
     const [message, setMessage] = useState('');
     const [affectedAppointments, setAffectedAppointments] = useState([]);
     const [attendancePolicy, setAttendancePolicy] = useState({ self_checkin_enabled: false, timezone: '', opens_minutes_before: '', closes_minutes_after: '' });
-    const [clinicalPermissions, setClinicalPermissions] = useState([]);
     const [consentPolicy, setConsentPolicy] = useState({ version: 1, disclaimer_text: '', required_documents: [], require_signature: false });
     const [appointmentPolicy, setAppointmentPolicy] = useState({
         pending_requests_reserve_capacity: true, pending_expiration_minutes: '',
@@ -24,28 +23,26 @@ export default function ManageClinicAvailability() {
 
     const load = useCallback(async () => {
         const headers = { Authorization: `Bearer ${user?.token}` };
-        const [hoursResponse, exceptionResponse, attendanceResponse, clinicalResponse, policyResponse, consentResponse] = await Promise.all([
+        const [hoursResponse, exceptionResponse, attendanceResponse, policyResponse, consentResponse] = await Promise.all([
             apiFetch('/api/admin/clinic-hours', { headers }),
             apiFetch('/api/admin/schedule-exceptions', { headers }),
             apiFetch('/api/admin/attendance-policy', { headers }),
-            user?.role === 'super_admin' ? apiFetch('/api/admin/clinical-permissions', { headers }) : Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })),
             apiFetch('/api/admin/appointment-policy', { headers }),
             apiFetch('/api/admin/appointment-consent', { headers })
         ]);
-        const [hoursData, exceptionData, attendanceData, clinicalData, policyData, consentData] = await Promise.all([hoursResponse.json(), exceptionResponse.json(), attendanceResponse.json(), clinicalResponse.json(), policyResponse.json(), consentResponse.json()]);
-        if (!hoursResponse.ok || !exceptionResponse.ok || !attendanceResponse.ok || !clinicalResponse.ok || !policyResponse.ok || !consentResponse.ok) throw new Error(hoursData.error || exceptionData.error || attendanceData.error || clinicalData.error || policyData.error || consentData.error || 'Could not load clinic availability.');
+        const [hoursData, exceptionData, attendanceData, policyData, consentData] = await Promise.all([hoursResponse.json(), exceptionResponse.json(), attendanceResponse.json(), policyResponse.json(), consentResponse.json()]);
+        if (!hoursResponse.ok || !exceptionResponse.ok || !attendanceResponse.ok || !policyResponse.ok || !consentResponse.ok) throw new Error(hoursData.error || exceptionData.error || attendanceData.error || policyData.error || consentData.error || 'Could not load clinic availability.');
         setHours(hoursData);
         setExceptions(exceptionData);
         setAttendancePolicy({ ...attendanceData, timezone: attendanceData.timezone || '',
             opens_minutes_before: attendanceData.opens_minutes_before ?? '', closes_minutes_after: attendanceData.closes_minutes_after ?? '' });
-        setClinicalPermissions(clinicalData);
         setAppointmentPolicy({ ...policyData,
             pending_expiration_minutes: policyData.pending_expiration_minutes ?? '',
             max_active_appointments_per_student: policyData.max_active_appointments_per_student ?? '',
             student_cancellation_deadline_hours: policyData.student_cancellation_deadline_hours ?? '',
             clinic_timezone: policyData.clinic_timezone || '', reminder_offsets_text: (policyData.reminder_offsets_minutes || []).join(', '), reason: '' });
         setConsentPolicy({ ...consentData, documents_text: (consentData.required_documents || []).join('\n') });
-    }, [user?.token, user?.role]);
+    }, [user?.token]);
 
     useEffect(() => {
         let active = true;
@@ -133,22 +130,6 @@ export default function ManageClinicAvailability() {
             setAttendancePolicy({ ...data.policy, timezone: data.policy.timezone || '',
                 opens_minutes_before: data.policy.opens_minutes_before ?? '', closes_minutes_after: data.policy.closes_minutes_after ?? '' });
             setMessage('Attendance policy saved and audited.');
-        } catch (reason) { setError(reason.message); }
-    };
-
-    const saveClinicalPermissions = async staff => {
-        setError('');
-        setMessage('');
-        try {
-            const response = await apiFetch(`/api/admin/clinical-permissions/${staff.user_id}`, {
-                method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({ can_view_records: staff.can_view_records, can_document: staff.can_document,
-                    can_finalize: staff.can_finalize, reason: staff.permission_reason || '' })
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not save clinical permissions.');
-            setMessage(`Clinical access updated for ${staff.first_name} ${staff.last_name}.`);
-            await load();
         } catch (reason) { setError(reason.message); }
     };
 
@@ -243,25 +224,6 @@ export default function ManageClinicAvailability() {
                 <button type="submit">Save disclaimer and documents</button>
             </form>
         </section>
-        {user?.role === 'super_admin' && <section className="section-card"><h2>Clinical record access</h2>
-            <p>Administrative roles do not grant clinical access. Assign access only to staff authorized by clinic policy; every change is audited.</p>
-            {clinicalPermissions.length === 0 ? <p>No active clinic staff accounts.</p> : clinicalPermissions.map(staff => <fieldset key={staff.user_id} style={{ margin: '14px 0', padding: 14, border: '1px solid #cbd5e1', borderRadius: 8 }}>
-                <legend>{staff.first_name} {staff.last_name} {staff.position ? `· ${staff.position}` : ''}</legend>
-                {[
-                    ['can_view_records', 'View clinical records'],
-                    ['can_document', 'Write consultation drafts'],
-                    ['can_finalize', 'Finalize and amend records']
-                ].map(([key, label]) => <label key={key} style={{ display: 'block', margin: '8px 0' }}><input type="checkbox" checked={staff[key]} disabled={(key === 'can_view_records' && staff.can_document) || (key === 'can_document' && staff.can_finalize)} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? {
-                    ...item,
-                    [key]: event.target.checked,
-                    ...(key === 'can_view_records' && !event.target.checked ? { can_document: false, can_finalize: false } : {}),
-                    ...(key === 'can_document' && !event.target.checked ? { can_finalize: false } : {})
-                } : item))} /> {label}</label>)}
-                <label style={{ display: 'block', margin: '8px 0' }}>Reason for permission change<input maxLength={1000} value={staff.permission_reason || ''} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? { ...item, permission_reason: event.target.value } : item))} required /></label>
-                <button type="button" onClick={() => saveClinicalPermissions(staff)}>Save access</button>
-                <small style={{ display: 'block', marginTop: 6 }}>Last updated {staff.updated_at ? new Date(staff.updated_at).toLocaleString() : 'Never'}{staff.granted_by_first_name ? ` by ${staff.granted_by_first_name} ${staff.granted_by_last_name}` : ''}</small>
-            </fieldset>)}
-        </section>}
         <section className="section-card form-card"><h2>Appointment booking and reminder policy</h2>
             <p>Pending requests reserve capacity by default, matching current booking checks. Optional limits, expiration, cancellation deadlines, and in-app reminders remain unset until the clinic approves them.</p>
             <form className="appointment-form" onSubmit={saveAppointmentPolicy}>

@@ -4,8 +4,6 @@ import { AuthContext } from '../../context/AuthContext';
 import {
     Users,
     Shield,
-    Calendar,
-    Activity,
     UserPlus,
     UserCheck,
     UserX,
@@ -17,9 +15,6 @@ import {
     Clock,
 } from 'lucide-react';
 import '../admin/AdminDashboard.css';
-import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-
-const chartColors = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ef4444', '#64748b', '#ec4899'];
 const formatTimestamp = (value) => {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? 'Time unavailable' : date.toLocaleString();
@@ -43,9 +38,6 @@ export default function SuperAdminDashboard() {
     const [usersList, setUsersList] = useState([]);
     const [activities, setActivities] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [analytics, setAnalytics] = useState(null);
-    const [analyticsLoading, setAnalyticsLoading] = useState(true);
-    const [analyticsError, setAnalyticsError] = useState('');
     const [activityLoading, setActivityLoading] = useState(true);
     const [activityError, setActivityError] = useState('');
     const [error, setError] = useState('');
@@ -79,10 +71,8 @@ export default function SuperAdminDashboard() {
     });
     const [submittingAdmin, setSubmittingAdmin] = useState(false);
     const [updatingUserId, setUpdatingUserId] = useState(null);
-    const [trendPeriod, setTrendPeriod] = useState('30d');
     const token = user?.token;
     const displayCount = (value) => loading ? '…' : !stats && error ? '—' : new Intl.NumberFormat().format(value ?? 0);
-    const unexpectedStatuses = analytics?.unexpectedStatuses ?? [];
 
     const fetchData = useCallback(async (signal) => {
         if (!token) return;
@@ -143,74 +133,6 @@ export default function SuperAdminDashboard() {
         return () => controller.abort();
     }, [fetchData]);
 
-    const fetchAnalytics = useCallback(async (signal) => {
-        if (!token) return;
-        setAnalyticsLoading(true);
-        setAnalyticsError('');
-        try {
-            const response = await apiFetch(`/api/super-admin/dashboard/analytics?period=${trendPeriod}`, {
-                headers: { Authorization: `Bearer ${token}` }, signal
-            });
-            const isJson = (result) => result.headers.get('content-type')?.includes('json');
-            let data;
-            if (response.status === 404 || !isJson(response)) {
-                const fallback = await apiFetch('/api/super-admin/dashboard', {
-                    headers: { Authorization: `Bearer ${token}` }, signal
-                });
-                if (!fallback.ok || !isJson(fallback)) {
-                    throw new Error('Analytics API returned HTML. Check VITE_API_URL and restart the backend to load the analytics route.');
-                }
-                const summary = await readApiJson(fallback);
-                const trendKey = trendPeriod === '7d' ? 'trend7Days' : 'trend30Days';
-                if (!Array.isArray(summary?.appointments?.byStatus) || !Array.isArray(summary?.appointments?.[trendKey])) {
-                    throw new Error('Analytics API is unavailable and the dashboard response has no compatible trend data. Restart the backend.');
-                }
-                data = {
-                    period: trendPeriod,
-                    distributionScope: 'all_appointments',
-                    statusDistribution: summary.appointments.byStatus,
-                    unexpectedStatuses: summary.appointments.unexpectedStatuses || [],
-                    dailyAppointments: summary.appointments[trendKey]
-                };
-            } else {
-                data = await readApiJson(response);
-                if (!response.ok) throw new Error(data?.error || 'Appointment analytics are unavailable');
-            }
-            if (!data || !Array.isArray(data.statusDistribution) || !Array.isArray(data.dailyAppointments)) {
-                throw new Error('Appointment analytics response was invalid');
-            }
-            const count = (value) => Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : 0;
-            const validDate = (value) => {
-                if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-                const date = new Date(`${value}T00:00:00Z`);
-                return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-            };
-            setAnalytics({
-                ...data,
-                statusDistribution: data.statusDistribution.filter(item => item && typeof item.status === 'string')
-                    .map(item => ({ ...item, count: count(item.count) })),
-                unexpectedStatuses: Array.isArray(data.unexpectedStatuses)
-                    ? data.unexpectedStatuses.filter(item => item && typeof item.status === 'string')
-                        .map(item => ({ ...item, count: count(item.count) }))
-                    : [],
-                dailyAppointments: data.dailyAppointments.filter(item => item && validDate(item.date))
-                    .map(item => ({ ...item, count: count(item.count) }))
-            });
-        } catch (err) {
-            if (!signal?.aborted) setAnalyticsError(err.message || 'Appointment analytics are unavailable');
-        } finally {
-            if (!signal?.aborted) setAnalyticsLoading(false);
-        }
-    }, [token, trendPeriod]);
-
-    useEffect(() => {
-        const controller = new AbortController();
-        // The selected trend period synchronizes this chart with its API query.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        fetchAnalytics(controller.signal);
-        return () => controller.abort();
-    }, [fetchAnalytics]);
-
     const fetchActivities = useCallback(async (signal) => {
         if (!token) return;
         setActivityLoading(true);
@@ -249,7 +171,6 @@ export default function SuperAdminDashboard() {
     const refreshDashboard = () => {
         fetchData();
         fetchAccounts();
-        fetchAnalytics();
         fetchActivities();
     };
 
@@ -396,12 +317,11 @@ export default function SuperAdminDashboard() {
                     </div>
                     <div>
                         <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: '700' }}>CCARS Super Admin</h2>
-                        <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>System Governance &amp; Centralized Accounts</span>
+                        <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>Account Management</span>
                     </div>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                    <a href="/super-admin/clinic-availability" style={{ color: '#fff', textDecoration: 'underline' }}>Clinic policy and permissions</a>
                     <div style={{ textAlign: 'right', fontSize: '0.85rem' }}>
                         <div style={{ fontWeight: '600' }}>{user?.name || 'Super Administrator'}</div>
                         <div style={{ color: '#10b981' }}>Authorized Super Admin</div>
@@ -431,14 +351,14 @@ export default function SuperAdminDashboard() {
             <div style={{ display: 'grid', gridTemplateColumns: '210px minmax(0, 1fr)', maxWidth: '1500px', margin: '0 auto' }}>
                 <aside aria-label="Super Admin navigation" style={{ padding: '28px 16px', background: '#f1f5f9', borderRight: '1px solid #e2e8f0' }}>
                     <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 12 }}>Navigation</div>
-                    {[['Overview', '#dashboard'], ['Accounts', '#accounts'], ['Analytics', '#analytics'], ['Recent activity', '#activity']].map(([label, href]) => (
+                    {[['Overview', '#dashboard'], ['Accounts', '#accounts'], ['Account activity', '#activity']].map(([label, href]) => (
                         <a key={href} href={href} style={{ display: 'block', padding: '10px 12px', borderRadius: 6, color: '#334155', textDecoration: 'none' }}>{label}</a>
                     ))}
                 </aside>
             <main id="dashboard" style={{ minWidth: 0, padding: '32px 24px' }}>
                 <div style={{ marginBottom: 20 }}>
-                    <h1 style={{ margin: 0, color: '#0f172a', fontSize: '1.5rem' }}>System overview</h1>
-                    <p style={{ margin: '6px 0 0', color: '#64748b' }}>Welcome, {user?.name || 'Super Administrator'}. Review accounts, appointments, and clinic activity.</p>
+                    <h1 style={{ margin: 0, color: '#0f172a', fontSize: '1.5rem' }}>Account management</h1>
+                    <p style={{ margin: '6px 0 0', color: '#64748b' }}>Welcome, {user?.name || 'Super Administrator'}. Manage student and clinic staff accounts.</p>
                 </div>
                 {/* Status messages */}
                 {successMsg && (
@@ -470,103 +390,18 @@ export default function SuperAdminDashboard() {
                     </div>
                 )}
 
-                {/* Stat cards */}
-                <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                    gap: '20px',
-                    marginBottom: '32px'
-                }}>
-                    <div className="stat-card-modern">
-                        <div className="stat-icon-wrapper bg-blue-light">
-                            <Users size={22} className="text-blue" />
-                        </div>
-                        <div className="stat-title">Total Students</div>
-                        <div className="stat-value">{displayCount(stats?.accounts?.students?.total)}</div>
-                    </div>
-
-                    <div className="stat-card-modern">
-                        <div className="stat-icon-wrapper bg-green-light">
-                            <Shield size={22} className="text-green" />
-                        </div>
-                        <div className="stat-title">Admin / Clinic Staff</div>
-                        <div className="stat-value">{displayCount(stats?.accounts?.admins?.total)}</div>
-                    </div>
-
-                    <div className="stat-card-modern">
-                        <div className="stat-icon-wrapper bg-purple-light">
-                            <Calendar size={22} className="text-purple" />
-                        </div>
-                        <div className="stat-title">Total Appointments</div>
-                        <div className="stat-value">{displayCount(stats?.appointments?.total)}</div>
-                    </div>
-
-                    <div className="stat-card-modern">
-                        <div className="stat-icon-wrapper bg-orange-light">
-                            <Activity size={22} className="text-orange" />
-                        </div>
-                        <div className="stat-title">System Activity Logs</div>
-                        <div className="stat-value">{displayCount(stats?.totalActivityLogs)}</div>
-                    </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 28 }}>
                     {[
-                        ['Total Registered Accounts', stats?.accounts?.total], ['Total Super Admins', stats?.accounts?.superAdmins?.total],
-                        ['Active Accounts', stats?.accounts?.active], ['Inactive Accounts', stats?.accounts?.inactive],
-                        ['Total Patient Records', stats?.patientRecords?.total],
-                        ['Records Linked to Appointments', stats?.patientRecords?.associated_with_appointments]
+                        ['Students', stats?.accounts?.students?.total],
+                        ['Clinic staff', stats?.accounts?.admins?.total],
+                        ['Super Admins', stats?.accounts?.superAdmins?.total],
+                        ['Total accounts', stats?.accounts?.total],
+                        ['Active accounts', stats?.accounts?.active],
+                        ['Inactive accounts', stats?.accounts?.inactive]
                     ].map(([label, value]) => <div className="stat-card-modern" key={label}>
                         <div className="stat-title">{label}</div><div className="stat-value">{displayCount(value)}</div>
                     </div>)}
                 </div>
-
-                <section id="analytics" className="card-panel" style={{ marginBottom: 24 }}>
-                    <div className="panel-header"><div className="panel-title"><Calendar size={20} className="text-purple" /><h3>Appointment analytics</h3></div>
-                        <select aria-label="Appointment trend period" value={trendPeriod} onChange={event => setTrendPeriod(event.target.value)}>
-                            <option value="7d">Last 7 days</option><option value="30d">Last 30 days</option>
-                        </select>
-                    </div>
-                    <div className="panel-body">
-                        {analyticsLoading ? <p>Loading appointment analytics…</p> : analyticsError ? <div role="alert" style={{ color: '#b91c1c' }}>
-                            <p>{analyticsError}</p><button type="button" className="link-btn" onClick={() => fetchAnalytics()}>Retry analytics</button>
-                        </div> : <>
-                            <p style={{ color: '#64748b', marginTop: 0 }}>Status distribution includes all appointments. Daily trend shows {trendPeriod === '7d' ? 'the last 7 days' : 'the last 30 days'}, including today.</p>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 20 }}>
-                                <div>
-                                    <h4>Appointments by status</h4>
-                                    {analytics?.statusDistribution?.some(item => item.count > 0) ? <div style={{ height: 260 }}>
-                                        <ResponsiveContainer>
-                                            <PieChart>
-                                                <Pie data={analytics.statusDistribution} dataKey="count" nameKey="status" outerRadius={82}>
-                                                    {analytics.statusDistribution.map((item, index) => <Cell key={item.status} fill={chartColors[index % chartColors.length]} />)}
-                                                </Pie>
-                                                <Tooltip /><Legend formatter={value => String(value).replace(/_/g, ' ')} />
-                                            </PieChart>
-                                        </ResponsiveContainer>
-                                    </div> : <p className="empty-text">No appointments to chart by status.</p>}
-                                </div>
-                                <div>
-                                    <h4>Daily appointment trend</h4>
-                                    {analytics?.dailyAppointments?.some(item => item.count > 0) ? <div style={{ height: 260 }}>
-                                        <ResponsiveContainer>
-                                            <BarChart data={analytics.dailyAppointments}>
-                                                <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="date" tickFormatter={date => date.slice(5)} />
-                                                <YAxis allowDecimals={false} /><Tooltip /><Bar dataKey="count" name="Appointments" fill="#10b981" radius={[4, 4, 0, 0]} />
-                                            </BarChart>
-                                        </ResponsiveContainer>
-                                    </div> : <p className="empty-text">No appointments in this period.</p>}
-                                </div>
-                            </div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginTop: 16 }}>
-                                {analytics.statusDistribution.map(item => <div key={item.status} style={{ background: '#f8fafc', padding: 12, borderRadius: 8 }}>
-                                    <div style={{ color: '#64748b', textTransform: 'capitalize' }}>{item.status.replace(/_/g, ' ')}</div>
-                                    <strong>{displayCount(item.count)}</strong>
-                                </div>)}
-                            </div>
-                            {analytics?.unexpectedStatuses?.length > 0 && <p role="status" style={{ color: '#b45309', marginBottom: 0 }}>
-                                Unexpected appointment statuses: {unexpectedStatuses.map(item => `${item.status} (${displayCount(item.count)})`).join(', ')}
-                            </p>}
-                        </>}
-                    </div>
-                </section>
 
                 {/* Management Section */}
                 <div id="accounts" style={{ display: 'grid', gridTemplateColumns: '2.5fr 1fr', gap: '24px' }}>
@@ -799,13 +634,13 @@ export default function SuperAdminDashboard() {
                         <div className="panel-header">
                             <div className="panel-title">
                                 <Clock size={18} className="text-blue" />
-                                <h3>Audit Logs</h3>
+                                <h3>Account activity</h3>
                             </div>
                         </div>
 
                         <div className="panel-body" style={{ maxHeight: '600px', overflowY: 'auto' }}>
                             <div className="activity-feed">
-                                {activityLoading ? <p>Loading recent activities…</p> : activityError ? (
+                                {activityLoading ? <p>Loading account activity…</p> : activityError ? (
                                     <div role="alert" style={{ color: '#b91c1c' }}>
                                         <p>{activityError}</p><button type="button" className="link-btn" onClick={() => fetchActivities()}>Retry activities</button>
                                     </div>

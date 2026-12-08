@@ -233,16 +233,6 @@ const removeFromWaitingQueue = async (client, { appointmentId, actorId, actorRol
     );
 };
 
-const readClinicalPermission = async (queryable, userId, permission, lock = false) => {
-    const column = ['can_view_records', 'can_document', 'can_finalize'].includes(permission) ? permission : null;
-    if (!column) throw new Error('Unknown clinical permission');
-    const { rows } = await queryable.query(
-        `SELECT ${column} AS allowed FROM staff_clinical_permissions WHERE user_id=$1${lock ? ' FOR SHARE' : ''}`,
-        [userId]
-    );
-    return rows[0]?.allowed === true;
-};
-
 const addToWaitingQueue = async (client, { appointmentId, date, actorId, actorRole }) => {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', ['clinic-waiting-queue', date]);
     const existing = await client.query('SELECT id FROM clinic_waiting_queue WHERE appointment_id=$1', [appointmentId]);
@@ -331,7 +321,7 @@ app.patch('/api/notifications/read-all', authenticateToken, async (req, res) => 
     }
 });
 
-app.get('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(
             'SELECT self_checkin_enabled, timezone, opens_minutes_before, closes_minutes_after, updated_by, updated_at FROM clinic_attendance_policy WHERE id=1'
@@ -342,14 +332,14 @@ app.get('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin
     }
 });
 
-app.get('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
         const { rows } = await pool.query('SELECT * FROM clinic_appointment_policy WHERE id=1');
         res.json(rows[0]);
     } catch (error) { handleError(res, 'Fetching appointment policy', error); }
 });
 
-app.put('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { pending_requests_reserve_capacity, pending_expiration_minutes, max_active_appointments_per_student,
         student_cancellation_deadline_hours, clinic_timezone, reminder_offsets_minutes, reason } = req.body || {};
     const validNullableInt = (value, min, max) => value === null || value === undefined
@@ -402,69 +392,7 @@ app.put('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admi
     } finally { client.release(); }
 });
 
-app.get('/api/admin/clinical-permissions', authenticateToken, authorizeRole(['super_admin']), async (req, res) => {
-    try {
-        const { rows } = await pool.query(
-            `SELECT u.user_id, u.first_name, u.last_name, u.email, u.position,
-                    COALESCE(p.can_view_records, FALSE) AS can_view_records,
-                    COALESCE(p.can_document, FALSE) AS can_document,
-                    COALESCE(p.can_finalize, FALSE) AS can_finalize,
-                    p.updated_at, grantor.first_name AS granted_by_first_name, grantor.last_name AS granted_by_last_name
-             FROM users u LEFT JOIN staff_clinical_permissions p ON p.user_id=u.user_id
-             LEFT JOIN users grantor ON grantor.user_id=p.granted_by
-             WHERE u.role='admin' AND u.is_active=TRUE ORDER BY u.last_name, u.first_name, u.user_id`
-        );
-        res.json(rows);
-    } catch (error) {
-        handleError(res, 'Fetching clinical access settings', error);
-    }
-});
-
-app.put('/api/admin/clinical-permissions/:userId', authenticateToken, authorizeRole(['super_admin']), async (req, res) => {
-    const { can_view_records, can_document, can_finalize, reason } = req.body || {};
-    if (!accountIdIsValid(req.params.userId) || [can_view_records, can_document, can_finalize].some(value => typeof value !== 'boolean')
-        || (can_document && !can_view_records) || (can_finalize && !can_document)
-        || typeof reason !== 'string' || !hasText(reason) || reason.trim().length > 1000) {
-        return res.status(400).json({ error: 'Provide valid clinical access flags, a non-empty reason, and the required permission dependencies' });
-    }
-    const client = await pool.connect();
-    try {
-        await client.query('BEGIN');
-        const staff = await client.query("SELECT user_id FROM users WHERE user_id=$1 AND role='admin' AND is_active=TRUE FOR UPDATE", [Number(req.params.userId)]);
-        if (!staff.rows[0]) {
-            await client.query('ROLLBACK');
-            return res.status(404).json({ error: 'Active clinic staff account not found' });
-        }
-        const before = await client.query('SELECT can_view_records, can_document, can_finalize FROM staff_clinical_permissions WHERE user_id=$1 FOR UPDATE', [staff.rows[0].user_id]);
-        const permissions = { can_view_records, can_document, can_finalize };
-        await client.query(
-            `INSERT INTO staff_clinical_permissions (user_id, can_view_records, can_document, can_finalize, granted_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
-             ON CONFLICT (user_id) DO UPDATE SET can_view_records=EXCLUDED.can_view_records,
-                can_document=EXCLUDED.can_document, can_finalize=EXCLUDED.can_finalize, granted_by=EXCLUDED.granted_by, updated_at=CURRENT_TIMESTAMP`,
-            [staff.rows[0].user_id, can_view_records, can_document, can_finalize, req.user.id]
-        );
-        const previous = before.rows[0] || { can_view_records: false, can_document: false, can_finalize: false };
-        await client.query(
-            `INSERT INTO staff_clinical_permission_history (user_id, previous_permissions, new_permissions, changed_by, reason)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [staff.rows[0].user_id, JSON.stringify(previous), JSON.stringify(permissions), req.user.id, reason.trim()]
-        );
-        await client.query(
-            `INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'clinical_permissions_updated', $3)`,
-            [req.user.id, req.user.role, JSON.stringify({ user_id: staff.rows[0].user_id, ...permissions, reason: reason.trim() })]
-        );
-        await client.query('COMMIT');
-        res.json({ user_id: staff.rows[0].user_id, ...permissions });
-    } catch (error) {
-        await client.query('ROLLBACK').catch(() => {});
-        handleError(res, 'Updating clinical access settings', error);
-    } finally {
-        client.release();
-    }
-});
-
-app.put('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { self_checkin_enabled, timezone, opens_minutes_before, closes_minutes_after } = req.body || {};
     if (typeof self_checkin_enabled !== 'boolean'
         || (self_checkin_enabled && (typeof timezone !== 'string' || !timezone.trim() || timezone.length > 100
@@ -585,11 +513,10 @@ app.post('/api/appointments/:id/check-in', authenticateToken, authorizeRole(['st
     }
 });
 
-app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const date = req.query.date;
     if (date && !isValidDateOnly(date)) return res.status(400).json({ error: 'Choose a valid date' });
     try {
-        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const { rows } = await pool.query(
             `SELECT a.id AS appointment_id, a.reference_number, a.appointment_date::text AS appointment_date,
                     a.appointment_time::text AS appointment_time, a.status AS appointment_status,
@@ -600,15 +527,15 @@ app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin', 'sup
              WHERE ($1::date IS NULL OR a.appointment_date=$1::date)
              ORDER BY a.appointment_date, a.appointment_time, a.id`, [date || null]
         );
-        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
             resource: 'appointment_attendance_list', subjectType: 'appointment', subjectIds: rows.map(row => row.appointment_id) });
-        res.json(rows.map(row => canViewDetails ? row : { ...row, reason: null }));
+        res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching attendance queue', error);
     }
 });
 
-app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { status, reason } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !['checked_in', 'late', 'no_show', 'excused'].includes(status)
         || (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000))
@@ -662,10 +589,9 @@ app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRo
     }
 });
 
-app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1', [Number(req.params.id)]);
         if (!appointment.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
         const { rows } = await pool.query(
@@ -674,15 +600,15 @@ app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, aut
              FROM appointment_attendance_history h LEFT JOIN users u ON u.user_id=h.actor_id
              WHERE h.appointment_id=$1 ORDER BY h.created_at, h.id`, [Number(req.params.id)]
         );
-        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
             resource: 'appointment_attendance_history', subjectType: 'appointment', subjectIds: [Number(req.params.id)] });
-        res.json(rows.map(row => canViewDetails ? row : { ...row, reason: null }));
+        res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching attendance history', error);
     }
 });
 
-app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const date = req.query.date;
     if (date && !isValidDateOnly(date)) return res.status(400).json({ error: 'Choose a valid queue date' });
     try {
@@ -709,7 +635,7 @@ app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['admin', '
     }
 });
 
-app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.appointmentId)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     const client = await pool.connect();
     try {
@@ -757,7 +683,7 @@ app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorize
     }
 });
 
-app.patch('/api/admin/waiting-queue/:entryId/status', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.patch('/api/admin/waiting-queue/:entryId/status', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { status, reason } = req.body || {};
     if (!accountIdIsValid(req.params.entryId) || !['waiting', 'called', 'removed'].includes(status)
         || (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000))
@@ -977,10 +903,9 @@ app.get('/api/appointments/:id/information-requests', authenticateToken, authori
     }
 });
 
-app.get('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT r.id, r.question, r.response, r.status, r.created_at, r.responded_at,
                     u.first_name AS student_first_name, u.last_name AS student_last_name
@@ -998,12 +923,11 @@ app.get('/api/admin/appointments/:id/information-requests', authenticateToken, a
     }
 });
 
-app.post('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.post('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { question } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !hasText(question) || question.trim().length > 1000) {
         return res.status(400).json({ error: 'Provide a valid appointment and question (up to 1000 characters)' });
     }
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -1132,10 +1056,9 @@ app.get('/api/appointments/:id/schedule-proposals', authenticateToken, authorize
     }
 });
 
-app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT p.id, p.schedule_id, p.proposed_date::text AS proposed_date, p.proposed_time::text AS proposed_time,
                     p.message, p.response_reason, p.status, p.created_at, p.responded_at,
@@ -1151,13 +1074,12 @@ app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, aut
     }
 });
 
-app.post('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.post('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { schedule_id, date, time, message } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !accountIdIsValid(String(schedule_id ?? ''))
         || !isValidDateOnly(date) || !isValidTime(time) || (message !== undefined && (typeof message !== 'string' || message.trim().length > 1000))) {
         return res.status(400).json({ error: 'Provide a valid appointment, schedule, date, time, and optional message' });
     }
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -1684,7 +1606,7 @@ app.get('/api/student/records', authenticateToken, authorizeRole(['student']), a
 app.get(
     '/api/admin/dashboard-stats',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         try {
             const [appointments, students, records] = await Promise.all([
@@ -1706,7 +1628,7 @@ app.get(
     }
 );
 
-app.get('/api/admin/reports/appointments', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/reports/appointments', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { from, to, appointment_type_id, staff_id } = req.query;
     if ((from && !isValidDateOnly(from)) || (to && !isValidDateOnly(to))
         || (from && to && from > to)
@@ -1757,10 +1679,10 @@ app.get('/api/admin/reports/appointments', authenticateToken, authorizeRole(['ad
 // ========================================
 
 
-app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
-        const rows = await getAdminAppointments(pool, req.user.id);
-        if (rows[0]?.can_view_sensitive_details) await auditClinicalRecordRead(pool, {
+        const rows = await getAdminAppointments(pool);
+        await auditClinicalRecordRead(pool, {
             actorId: req.user.id, actorRole: req.user.role, resource: 'appointments.sensitive_list',
             subjectType: 'appointment', subjectIds: rows.map(row => row.id)
         });
@@ -1770,10 +1692,9 @@ app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin', 's
     }
 });
 
-app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT h.id, h.event_type, h.previous_status, h.new_status, h.actor_id,
                     h.actor_role, h.reason, h.metadata, h.created_at,
@@ -1795,9 +1716,8 @@ app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(
     }
 });
 
-app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
-        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const { rows } = await pool.query(
             `SELECT r.id, r.appointment_id, r.student_id, r.requested_date, r.requested_time,
                     r.student_reason, r.status, r.created_at, a.reference_number,
@@ -1808,15 +1728,15 @@ app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['adm
              JOIN users s ON s.user_id=r.student_id
              ORDER BY (r.status='pending') DESC, r.created_at, r.id`
         );
-        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
             resource: 'appointment_reschedule_requests', subjectType: 'appointment', subjectIds: rows.map(row => row.appointment_id) });
-        res.json(rows.map(row => canViewDetails ? row : { ...row, student_id: null, student_reason: null }));
+        res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching reschedule requests', error);
     }
 });
 
-app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { status, reason } = req.body || {};
     const nextStatus = typeof status === 'string' ? status.toLowerCase() : '';
     if (!accountIdIsValid(req.params.id) || !['approved', 'rejected'].includes(nextStatus)) {
@@ -1949,7 +1869,7 @@ app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole
 app.patch(
     '/api/admin/appointments/:id/status',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         const allowedStatuses = [
             'pending',
@@ -1990,14 +1910,6 @@ app.patch(
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
-            if (status.toLowerCase() === 'in_consultation' && !await readClinicalPermission(client, req.user.id, 'can_document', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical documentation permission is required to start a consultation' });
-            }
-            if (status.toLowerCase() === 'completed' && !await readClinicalPermission(client, req.user.id, 'can_document', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical documentation permission is required to complete a consultation' });
-            }
             const existing = await client.query('SELECT * FROM appointments WHERE id=$1 FOR UPDATE', [Number(req.params.id)]);
             if (!existing.rows[0]) {
                 await client.query('ROLLBACK');
@@ -2154,7 +2066,7 @@ app.patch(
 app.patch(
     '/api/admin/appointments/:id/reschedule',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         const { appointment_date, appointment_time } = req.body || {};
 
@@ -2250,7 +2162,7 @@ app.patch(
 app.post(
     '/api/admin/schedules',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         const {
             available_date,
@@ -2328,7 +2240,7 @@ app.post(
 // APPOINTMENT TYPES
 // ========================================
 
-app.get('/api/admin/clinic-hours', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/clinic-hours', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
         const { rows } = await pool.query('SELECT weekday, open_time::text AS open_time, close_time::text AS close_time, is_closed, updated_at FROM clinic_operating_hours ORDER BY weekday');
         res.json(rows);
@@ -2337,7 +2249,7 @@ app.get('/api/admin/clinic-hours', authenticateToken, authorizeRole(['admin', 's
     }
 });
 
-app.put('/api/admin/clinic-hours/:weekday', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/clinic-hours/:weekday', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const weekday = Number(req.params.weekday);
     const { open_time, close_time, is_closed } = req.body || {};
     if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || typeof is_closed !== 'boolean'
@@ -2391,16 +2303,15 @@ app.put('/api/admin/clinic-hours/:weekday', authenticateToken, authorizeRole(['a
     }
 });
 
-app.get('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(
             `SELECT e.id, e.staff_id, e.kind, e.start_date::text AS start_date, e.end_date::text AS end_date,
                     e.start_time::text AS start_time, e.end_time::text AS end_time, e.reason, e.is_active,
                     e.created_by, e.created_at, u.first_name AS staff_first_name, u.last_name AS staff_last_name
              FROM staff_schedule_exceptions e LEFT JOIN users u ON u.user_id=e.staff_id
-             WHERE ($1::boolean OR e.staff_id=$2 OR e.staff_id IS NULL)
              ORDER BY e.start_date, e.start_time NULLS FIRST, e.id`,
-            [req.user.role === 'super_admin', req.user.id]
+            []
         );
         res.json(rows);
     } catch (error) {
@@ -2408,19 +2319,22 @@ app.get('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['adm
     }
 });
 
-app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { kind, start_date, end_date, start_time, end_time, reason } = req.body || {};
     const staffId = Object.hasOwn(req.body, 'staff_id')
         ? (req.body.staff_id == null ? null : Number(req.body.staff_id))
-        : (req.user.role === 'super_admin' ? null : req.user.id);
-    const validStaffId = staffId === null || (accountIdIsValid(String(staffId))
-        && (req.user.role === 'super_admin' || staffId === req.user.id));
+        : req.user.id;
+    const validStaffId = staffId === null || accountIdIsValid(String(staffId));
     const hasTimes = start_time != null || end_time != null;
     if (!validStaffId || !['break', 'leave', 'closure', 'unavailable'].includes(kind)
         || !isValidDateOnly(start_date) || !isValidDateOnly(end_date) || end_date < start_date
         || (hasTimes && (!isValidTime(start_time) || !isValidTime(end_time) || end_time <= start_time))
         || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {
         return res.status(400).json({ error: 'Provide a valid date range, exception type, reason, and matching optional time range' });
+    }
+    if (staffId !== null) {
+        const staff = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='admin'", [staffId]);
+        if (!staff.rows[0]) return res.status(400).json({ error: 'Choose an existing clinic staff account or the entire clinic' });
     }
     const client = await pool.connect();
     try {
@@ -2469,15 +2383,15 @@ app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['ad
     }
 });
 
-app.patch('/api/admin/schedule-exceptions/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.patch('/api/admin/schedule-exceptions/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id) || typeof req.body?.is_active !== 'boolean') {
         return res.status(400).json({ error: 'Provide an exception id and active state' });
     }
     try {
         const { rows } = await pool.query(
             `UPDATE staff_schedule_exceptions SET is_active=$1
-             WHERE id=$2 AND ($3::boolean OR created_by=$4) RETURNING *`,
-            [req.body.is_active, Number(req.params.id), req.user.role === 'super_admin', req.user.id]
+             WHERE id=$2 RETURNING *`,
+            [req.body.is_active, Number(req.params.id)]
         );
         if (!rows[0]) return res.status(404).json({ error: 'Schedule exception not found' });
         await logActivity(req.user.id, req.user.role, 'schedule_exception_updated', { exception_id: rows[0].id, is_active: rows[0].is_active });
@@ -2520,7 +2434,7 @@ app.get('/api/appointment-consent', authenticateToken, authorizeRole(['student']
     }
 });
 
-app.get('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(`SELECT version, disclaimer_text, required_documents, require_signature
             FROM clinic_appointment_consent_policy WHERE id=1`);
@@ -2531,7 +2445,7 @@ app.get('/api/admin/appointment-consent', authenticateToken, authorizeRole(['adm
     }
 });
 
-app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { disclaimer_text, required_documents, require_signature } = req.body || {};
     if (typeof disclaimer_text !== 'string' || !disclaimer_text.trim() || disclaimer_text.trim().length > 10000
         || !Array.isArray(required_documents) || required_documents.length > 20
@@ -2554,7 +2468,7 @@ app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['adm
     }
 });
 
-app.get('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(`SELECT ${appointmentTypeFields} FROM appointment_types ORDER BY name`);
         res.json(rows);
@@ -2563,7 +2477,7 @@ app.get('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin
     }
 });
 
-app.post('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.post('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const body = req.body || {};
     if (!validAppointmentType(body)) return res.status(400).json({ error: 'Provide a name, valid duration, and valid appointment type settings' });
     try {
@@ -2583,7 +2497,7 @@ app.post('/api/admin/appointment-types', authenticateToken, authorizeRole(['admi
     }
 });
 
-app.patch('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.patch('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { is_active } = req.body || {};
     if (!accountIdIsValid(req.params.id) || typeof is_active !== 'boolean') {
         return res.status(400).json({ error: 'A valid appointment type and availability value are required' });
@@ -2601,7 +2515,7 @@ app.patch('/api/admin/appointment-types/:id', authenticateToken, authorizeRole([
     }
 });
 
-app.put('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const body = req.body || {};
     if (!accountIdIsValid(req.params.id) || !validAppointmentType(body)) {
         return res.status(400).json({ error: 'Provide a name, valid duration, and valid appointment type settings' });
@@ -2767,7 +2681,7 @@ app.get(
 app.get(
     '/api/admin/schedules',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(
@@ -2795,7 +2709,7 @@ app.get(
     }
 );
 
-app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { available_date, start_time, end_time } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !isValidDateOnly(available_date)
         || !isValidTime(start_time) || !isValidTime(end_time)
@@ -2808,10 +2722,7 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin', '
         if (!await validateClinicWindow(pool, available_date, start_time, end_time)) {
             return res.status(400).json({ error: 'Schedule must fall within the configured clinic operating hours' });
         }
-        const current = await pool.query(
-            `SELECT user_id FROM staff_schedules WHERE id=$1 AND ($2::boolean OR user_id=$3)`,
-            [Number(req.params.id), req.user.role === 'super_admin', req.user.id]
-        );
+        const current = await pool.query('SELECT user_id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
         if (!current.rows[0]) {
             const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
             return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member’s schedule' : 'Schedule not found' });
@@ -2844,8 +2755,8 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin', '
         });
         const { rows } = await pool.query(`UPDATE staff_schedules SET available_date=$1, start_time=$2, end_time=$3,
                 is_available=COALESCE($4, is_available)
-            WHERE id=$5 AND ($6::boolean OR user_id=$7) RETURNING *`,
-        [available_date, start_time, end_time, req.body.is_available ?? null, Number(req.params.id), req.user.role === 'super_admin', req.user.id]);
+            WHERE id=$5 RETURNING *`,
+        [available_date, start_time, end_time, req.body.is_available ?? null, Number(req.params.id)]);
         if (!rows[0]) {
             const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
             return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member’s schedule' : 'Schedule not found' });
@@ -2857,7 +2768,7 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin', '
     }
 });
 
-app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id) || typeof req.body?.is_available !== 'boolean') return res.status(400).json({ error: 'Availability must be true or false' });
     try {
         if (!req.body.is_available) {
@@ -2874,8 +2785,8 @@ app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeR
                 affected_appointments: affected.rows
             });
         }
-        const { rows } = await pool.query(`UPDATE staff_schedules SET is_available=$1 WHERE id=$2 AND ($3::boolean OR user_id=$4) RETURNING *`,
-            [req.body.is_available, Number(req.params.id), req.user.role === 'super_admin', req.user.id]);
+        const { rows } = await pool.query('UPDATE staff_schedules SET is_available=$1 WHERE id=$2 RETURNING *',
+            [req.body.is_available, Number(req.params.id)]);
         if (!rows[0]) {
             const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
             return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot change another staff member’s schedule' : 'Schedule not found' });
@@ -2894,12 +2805,9 @@ app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeR
 app.get(
     '/api/admin/patient-records/stats',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(`
                 SELECT
                     (SELECT COUNT(*)::int
@@ -2935,11 +2843,8 @@ app.get(
 app.get(
     '/api/admin/patient-records/students',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-            return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-        }
         try {
             const { rows } = await pool.query(`
                 SELECT
@@ -2983,7 +2888,7 @@ app.get(
 app.get(
     '/api/admin/patient-records/activity',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(`
@@ -3012,13 +2917,10 @@ app.get(
 app.get(
     '/api/admin/patient-records/:id/history',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Student ID is invalid' });
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(
                 `SELECT 
                     a.id, pr.id AS record_id,
@@ -3051,11 +2953,8 @@ app.get(
     }
 );
 
-app.get('/api/admin/students', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/students', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-            return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-        }
         const { rows } = await pool.query(
             "SELECT user_id as id, CONCAT(first_name, ' ', last_name) as full_name, student_number as school_id FROM users WHERE role = 'student' ORDER BY first_name ASC"
         );
@@ -3070,9 +2969,8 @@ app.get('/api/admin/students', authenticateToken, authorizeRole(['admin', 'super
     }
 });
 
-app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     try {
         const student = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='student'", [Number(req.params.studentId)]);
         if (!student.rows[0]) return res.status(404).json({ error: 'Student not found' });
@@ -3090,9 +2988,8 @@ app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, au
     } catch (error) { handleError(res, 'Fetching patient documents', error); }
 });
 
-app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_document')) return res.status(403).json({ error: 'Clinical documentation permission is required' });
     const contentLength = Number(req.get('content-length'));
     if (!Number.isSafeInteger(contentLength) || contentLength < 1) return res.status(411).json({ error: 'Document content length is required' });
     if (contentLength > MAX_PATIENT_DOCUMENT_BYTES) return res.status(413).json({ error: 'Patient documents must be 5 MB or smaller' });
@@ -3126,9 +3023,8 @@ app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, a
     } catch (error) { handleError(res, 'Uploading patient document', error); }
 });
 
-app.get('/api/admin/patient-documents/:id/download', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/patient-documents/:id/download', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     try {
         const { rows } = await pool.query('SELECT id, student_id, file_name, mime_type, file_data FROM patient_documents WHERE id=$1', [Number(req.params.id)]);
         const document = rows[0];
@@ -3142,9 +3038,8 @@ app.get('/api/admin/patient-documents/:id/download', authenticateToken, authoriz
     } catch (error) { handleError(res, 'Downloading patient document', error); }
 });
 
-app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_document')) return res.status(403).json({ error: 'Clinical documentation permission is required' });
     try {
         const { rows } = await pool.query('DELETE FROM patient_documents WHERE id=$1 RETURNING id, student_id', [Number(req.params.id)]);
         if (!rows[0]) return res.status(404).json({ error: 'Patient document not found' });
@@ -3156,12 +3051,9 @@ app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(
 app.get(
     '/api/admin/records',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(
                 `SELECT
                     r.*,
@@ -3200,7 +3092,7 @@ app.get(
 app.post(
     '/api/admin/records',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         const {
             user_id,
@@ -3240,14 +3132,6 @@ app.post(
         try {
             await client.query('BEGIN');
 
-            if (!await readClinicalPermission(client, req.user.id, 'can_document', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical documentation permission is required' });
-            }
-            if (finalize && !await readClinicalPermission(client, req.user.id, 'can_finalize', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical record finalization permission is required' });
-            }
 
             const apptCheck = await client.query(
                 `SELECT id, user_id, status FROM appointments WHERE id = $1 AND user_id = $2 FOR UPDATE`,
@@ -3375,11 +3259,8 @@ app.post(
     }
 );
 
-app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Record ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-        return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-    }
     try {
         const record = await pool.query('SELECT user_id FROM patient_records WHERE id=$1', [Number(req.params.id)]);
         const { rows } = await pool.query(
@@ -3396,7 +3277,7 @@ app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['
     }
 });
 
-app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) {
         return res.status(403).json({ error: 'Clinical record amendment permission is required' });
     }
@@ -3414,10 +3295,6 @@ app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['adm
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        if (!await readClinicalPermission(client, req.user.id, 'can_finalize', true)) {
-            await client.query('ROLLBACK');
-            return res.status(403).json({ error: 'Clinical record amendment permission is required' });
-        }
         const current = await client.query("SELECT * FROM patient_records WHERE id=$1 AND record_status='finalized' FOR UPDATE", [Number(req.params.id)]);
         if (!current.rows[0]) {
             await client.query('ROLLBACK');
@@ -3521,8 +3398,7 @@ app.patch('/api/appointments/:appointmentId/follow-ups/:id/cancel', authenticate
     }
 });
 
-app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const status = req.query.status;
     if (status && !['requested', 'scheduled', 'declined', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Follow-up status filter is invalid' });
     try {
@@ -3543,8 +3419,7 @@ app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin', 'sup
     }
 });
 
-app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     const { status, related_appointment_id, reason } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !['scheduled', 'declined'].includes(status)
         || (status === 'scheduled' && !accountIdIsValid(String(related_appointment_id ?? '')))
@@ -3720,12 +3595,9 @@ app.get(
 app.get(
     '/api/admin/users/search/:studentId',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     async (req, res) => {
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(
                 `SELECT
                     user_id AS id,
@@ -3774,78 +3646,16 @@ app.get(
     authorizeRole(['super_admin']),
     async (req, res) => {
         try {
-            const expectedAppointmentStatuses = [
-                'pending', 'confirmed', 'checked_in', 'in_consultation',
-                'completed', 'cancelled', 'rejected', 'no_show'
-            ];
-            const [accounts, statuses, records, logs] = await Promise.all([
-                pool.query(`SELECT COUNT(*) FILTER (WHERE role='student')::int AS students,
+            const { rows } = await pool.query(`SELECT COUNT(*) FILTER (WHERE role='student')::int AS students,
                     COUNT(*) FILTER (WHERE role='admin')::int AS admins,
                     COUNT(*) FILTER (WHERE role='super_admin')::int AS super_admins,
                     COUNT(*)::int AS total, COUNT(*) FILTER (WHERE is_active)::int AS active,
-                    COUNT(*) FILTER (WHERE NOT is_active)::int AS inactive FROM users`),
-                pool.query('SELECT status, COUNT(*)::int AS count FROM appointments GROUP BY status ORDER BY status'),
-                pool.query(`SELECT COUNT(r.id)::int AS total, COUNT(a.id)::int AS associated_with_appointments
-                    FROM patient_records r LEFT JOIN appointments a ON a.id=r.appointment_id`),
-                pool.query('SELECT COUNT(*)::int AS count FROM activity_logs')
-            ]);
-            const counts = accounts.rows[0];
-            const appointmentCounts = new Map(statuses.rows.map(row => [row.status, row.count]));
-            const byStatus = expectedAppointmentStatuses.map(status => ({ status, count: appointmentCounts.get(status) || 0 }));
-            const unexpectedStatuses = statuses.rows.filter(row => !expectedAppointmentStatuses.includes(row.status));
-            res.json({
-                accounts: { students: { total: counts.students }, admins: { total: counts.admins },
-                    superAdmins: { total: counts.super_admins }, total: counts.total, active: counts.active, inactive: counts.inactive },
-                appointments: {
-                    total: statuses.rows.reduce((total, row) => total + row.count, 0),
-                    byStatus,
-                    unexpectedStatuses
-                },
-                patientRecords: records.rows[0],
-                totalActivityLogs: logs.rows[0].count
-            });
+                    COUNT(*) FILTER (WHERE NOT is_active)::int AS inactive FROM users`);
+            const counts = rows[0];
+            res.json({ accounts: { students: { total: counts.students }, admins: { total: counts.admins },
+                superAdmins: { total: counts.super_admins }, total: counts.total, active: counts.active, inactive: counts.inactive } });
         } catch (error) {
             handleError(res, 'Fetching Super Admin dashboard', error);
-        }
-    }
-);
-
-app.get(
-    '/api/super-admin/dashboard/analytics',
-    authenticateToken,
-    authorizeRole(['super_admin']),
-    async (req, res) => {
-        const period = req.query.period ?? '30d';
-        if (!['7d', '30d'].includes(period)) {
-            return res.status(400).json({ error: 'Period must be 7d or 30d' });
-        }
-
-        const days = Number.parseInt(period, 10);
-        const expectedStatuses = [
-            'pending', 'confirmed', 'checked_in', 'in_consultation',
-            'completed', 'cancelled', 'rejected', 'no_show'
-        ];
-        try {
-            const [statuses, trend] = await Promise.all([
-                pool.query('SELECT status, COUNT(*)::int AS count FROM appointments GROUP BY status ORDER BY status'),
-                pool.query(`SELECT TO_CHAR(days.day::date, 'YYYY-MM-DD') AS date, COUNT(a.id)::int AS count
-                    FROM generate_series(CURRENT_DATE - (($1::int - 1) * INTERVAL '1 day'), CURRENT_DATE, INTERVAL '1 day') days(day)
-                    LEFT JOIN appointments a ON a.appointment_date=days.day::date
-                    GROUP BY days.day ORDER BY days.day`, [days])
-            ]);
-            const counts = new Map(statuses.rows.map(row => [row.status, row.count]));
-            const statusDistribution = expectedStatuses.map(status => ({ status, count: counts.get(status) || 0 }));
-            const unexpectedStatuses = statuses.rows.filter(row => !expectedStatuses.includes(row.status));
-            statusDistribution.push(...unexpectedStatuses);
-            res.json({
-                period,
-                distributionScope: 'all_appointments',
-                statusDistribution,
-                unexpectedStatuses,
-                dailyAppointments: trend.rows
-            });
-        } catch (error) {
-            handleError(res, 'Fetching Super Admin appointment analytics', error);
         }
     }
 );
@@ -4279,7 +4089,7 @@ const getActivityLogs = async (req, res) => {
 app.get(
     '/api/admin/activity-logs',
     authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
+    authorizeRole(['admin']),
     getActivityLogs
 );
 
@@ -4302,7 +4112,10 @@ app.get(
                     target.user_id AS target_id,
                     NULLIF(BTRIM(CONCAT_WS(' ', target.first_name, target.last_name)), '') AS target_name,
                     target.email AS target_email, target.role AS target_role, target.is_active AS target_is_active
-                FROM (SELECT * FROM activity_logs ORDER BY created_at DESC, id DESC LIMIT $1) l
+                FROM (SELECT * FROM activity_logs
+                      WHERE action IN ('student_registered', 'account_registered', 'super_admin_bootstrapped',
+                          'admin_created', 'super_admin_created', 'account_status_updated')
+                      ORDER BY created_at DESC, id DESC LIMIT $1) l
                 LEFT JOIN users actor ON actor.user_id=l.actor_id
                 LEFT JOIN users target ON target.user_id::text=COALESCE(l.details->>'account_id', l.details->>'user_id')
                     OR (l.action='student_registered' AND target.student_number=l.details->>'student_number')
@@ -4332,16 +4145,12 @@ app.get(
 
             const categories = {
                 student_registered: 'account_registration', account_registered: 'account_registration',
-                super_admin_bootstrapped: 'account_registration', admin_created: 'administrative',
-                account_status_updated: 'administrative', schedule_created: 'administrative',
-                appointment_booked: 'appointment', appointment_status_updated: 'appointment',
-                appointment_cancelled: 'appointment', appointment_rescheduled: 'appointment',
-                consultation_saved: 'patient_record'
+                super_admin_bootstrapped: 'account_registration', admin_created: 'account_registration',
+                super_admin_created: 'account_registration', account_status_updated: 'account_status'
             };
             const formatted = rows.map(row => {
                 const details = row.details && typeof row.details === 'object' && !Array.isArray(row.details) ? row.details : {};
                 const targetLabel = row.target_name || row.target_email || details.email || 'Account';
-                const appointment = details.appointment_id ? ` (#${details.appointment_id})` : '';
                 let description;
                 switch (row.action) {
                     case 'student_registered': description = `Student account registered: ${targetLabel}`; break;
@@ -4349,13 +4158,6 @@ app.get(
                     case 'admin_created': description = `Clinic staff account created: ${targetLabel}`; break;
                     case 'super_admin_bootstrapped': description = `Super Admin account created: ${targetLabel}`; break;
                     case 'account_status_updated': description = `Account ${details.account_status === 'active' ? 'activated' : details.account_status === 'inactive' ? 'deactivated' : 'status updated'}: ${targetLabel}`; break;
-                    case 'appointment_booked': description = `Appointment booked${appointment}`; break;
-                    case 'appointment_status_updated': description = `Appointment status changed to ${details.status || 'updated'}${appointment}`; break;
-                    case 'appointment_cancelled': description = `Appointment cancelled${appointment}`; break;
-                    case 'appointment_rescheduled': description = `Appointment rescheduled${appointment}`; break;
-                    case 'consultation_saved': description = `Patient record saved${appointment}`; break;
-                    case 'schedule_created': description = 'Staff schedule created'; break;
-                    case 'login': description = 'Account signed in'; break;
                     default: description = row.action.replace(/_/g, ' ');
                 }
                 const safeRow = { ...row };
