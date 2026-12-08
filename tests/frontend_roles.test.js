@@ -21,3 +21,10 @@ test('Staff appointment reports use the Staff-only appointment-type endpoint', a
     assert.match(source, /apiFetch\('\/api\/admin\/appointment-types'/);
     assert.doesNotMatch(source, /apiFetch\('\/api\/appointment-types'/);
 });
+
+test('Staff can confirm a pending appointment after opening its details', async () => {
+    const source = await readFile(new URL('../src/pages/admin/ManageAppointments.jsx', import.meta.url), 'utf8');
+    assert.match(source, /String\(viewAppt\.status \|\| ''\)\.toLowerCase\(\) === 'pending'/);
+    assert.match(source, /updateStatus\(viewAppt\.id, 'confirmed'\)/);
+    assert.match(source, /'Confirming\.\.\.' : 'Confirm appointment'/);
+});

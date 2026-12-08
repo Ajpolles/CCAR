@@ -851,7 +851,18 @@ export default function ManageAppointments() {
                             </form>}
                         </section>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                            {String(viewAppt.status || '').toLowerCase() === 'pending' && <button
+                                type="button"
+                                className="action-view-btn"
+                                style={{ background: '#10b981', color: 'white', borderColor: '#10b981', padding: '8px 16px' }}
+                                onClick={async () => {
+                                    if (await updateStatus(viewAppt.id, 'confirmed')) setViewAppt(null);
+                                }}
+                                disabled={updatingId === viewAppt.id}
+                            >
+                                {updatingId === viewAppt.id ? 'Confirming...' : 'Confirm appointment'}
+                            </button>}
                             <button type="button" className="action-view-btn" style={{ background: '#35b1ef', color: 'white', borderColor: '#64838b', padding: '8px 16px' }} onClick={() => setViewAppt(null)}>Close</button>
                         </div>
                     </div>
