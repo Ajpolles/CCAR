@@ -27,6 +27,7 @@ const AppointmentReports = lazy(() => import('./pages/admin/AppointmentReports')
 const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/admin/adminDashboard'));
 const SuperAdminDashboard = lazy(() => import('./pages/superadmin/SuperAdminDashboard'));
+const SuperAdminSettingsLayout = lazy(() => import('./layouts/SuperAdminSettingsLayout'));
 const Notifications = lazy(() => import('./pages/shared/Notifications'));
 
 class AppErrorBoundary extends Component {
@@ -93,7 +94,7 @@ function App() {
                     </Route>
 
                     {/* Admin Routes */}
-                    <Route element={<RoleProtectedRoute allowedRoles={['admin']} />}>
+                    <Route element={<RoleProtectedRoute allowedRoles={['staff']} />}>
                         <Route element={<AdminLayout />}>
                             <Route path="/admin/dashboard" element={<AdminDashboard />} />
                             <Route path="/admin/appointments" element={<ManageAppointments />} />
@@ -111,6 +112,10 @@ function App() {
                     {/* Super Admin Routes */}
                     <Route element={<RoleProtectedRoute allowedRoles={['super_admin']} />}>
                         <Route path="/super-admin/dashboard" element={<SuperAdminDashboard />} />
+                        <Route element={<SuperAdminSettingsLayout />}>
+                            <Route path="/super-admin/clinic-settings" element={<ManageClinicAvailability />} />
+                            <Route path="/super-admin/appointment-types" element={<ManageAppointmentTypes />} />
+                        </Route>
                     </Route>
 
                     <Route path="/unauthorized" element={<h1>403 - Access Denied</h1>} />

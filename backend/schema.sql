@@ -21,7 +21,7 @@ CREATE TABLE users (
     created_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT users_role_check CHECK (role IN ('student', 'admin', 'super_admin')),
+    CONSTRAINT users_role_check CHECK (role IN ('student', 'staff', 'super_admin')),
     CONSTRAINT users_student_number_required CHECK (role <> 'student' OR student_number IS NOT NULL)
 );
 
@@ -254,7 +254,7 @@ CREATE TABLE appointment_status_history (
     previous_status VARCHAR(20),
     new_status VARCHAR(20) NOT NULL,
     actor_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
-    actor_role VARCHAR(20) NOT NULL CHECK (actor_role IN ('student', 'admin', 'super_admin', 'system')),
+    actor_role VARCHAR(20) NOT NULL CHECK (actor_role IN ('student', 'staff', 'admin', 'super_admin', 'system')),
     reason VARCHAR(1000),
     metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -390,7 +390,7 @@ CREATE TABLE appointment_attendance_history (
     previous_status VARCHAR(16),
     new_status VARCHAR(16) NOT NULL CHECK (new_status IN ('checked_in', 'late', 'no_show', 'excused')),
     actor_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
-    actor_role VARCHAR(20) NOT NULL CHECK (actor_role IN ('student', 'admin', 'super_admin', 'system')),
+    actor_role VARCHAR(20) NOT NULL CHECK (actor_role IN ('student', 'staff', 'admin', 'super_admin', 'system')),
     reason VARCHAR(1000),
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -415,7 +415,7 @@ CREATE TABLE clinic_waiting_queue_history (
     previous_status VARCHAR(16),
     new_status VARCHAR(24) NOT NULL CHECK (new_status IN ('waiting', 'called', 'in_consultation', 'completed', 'removed')),
     actor_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
-    actor_role VARCHAR(20) NOT NULL CHECK (actor_role IN ('student', 'admin', 'super_admin', 'system')),
+    actor_role VARCHAR(20) NOT NULL CHECK (actor_role IN ('student', 'staff', 'admin', 'super_admin', 'system')),
     reason VARCHAR(1000),
     created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -546,7 +546,7 @@ CREATE TABLE activity_logs (
     details JSONB,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT activity_logs_actor_role_check CHECK (actor_role IN (
-        'user', 'student', 'admin', 'super_admin', 'system'
+        'user', 'student', 'admin', 'staff', 'super_admin', 'system'
     ))
 );
 

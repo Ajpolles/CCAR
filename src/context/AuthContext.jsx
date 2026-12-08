@@ -70,7 +70,7 @@ export const AuthProvider = ({ children }) => {
     }, [logout]);
 
     const login = ({ token, user: account }) => {
-        if (!token || !account || !['student', 'admin', 'super_admin'].includes(account.role)) {
+        if (!token || !account || !['student', 'staff', 'super_admin'].includes(account.role)) {
             return;
         }
 
@@ -82,7 +82,7 @@ export const AuthProvider = ({ children }) => {
         localStorage.removeItem('userId');
 
         if (account.role === 'student') navigate('/student/dashboard');
-        else if (account.role === 'admin') navigate('/admin/dashboard');
+        else if (account.role === 'staff') navigate('/admin/dashboard');
         else navigate('/super-admin/dashboard');
     };
 

@@ -26,7 +26,7 @@ before(async () => {
     studentId = (await pool.query(`INSERT INTO users (first_name,last_name,email,password_hash,role,student_number,email_verified_at)
         VALUES ('Patient','Student','patient@example.test','unused','student','DOC-001',CURRENT_TIMESTAMP) RETURNING user_id`)).rows[0].user_id;
     uploadedBy = (await pool.query(`INSERT INTO users (first_name,last_name,email,password_hash,role,email_verified_at)
-        VALUES ('Clinic','Staff','staff@example.test','unused','admin',CURRENT_TIMESTAMP) RETURNING user_id`)).rows[0].user_id;
+        VALUES ('Clinic','Staff','staff@example.test','unused','staff',CURRENT_TIMESTAMP) RETURNING user_id`)).rows[0].user_id;
 });
 
 after(async () => {

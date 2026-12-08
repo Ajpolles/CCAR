@@ -1,4 +1,4 @@
-export const getAdminAppointments = async (queryable) => {
+export const getStaffAppointments = async (queryable) => {
     const { rows } = await queryable.query(
         `SELECT a.id, a.reference_number,
                 a.user_id,

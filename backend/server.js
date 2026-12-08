@@ -9,7 +9,8 @@ import { Buffer } from 'node:buffer';
 import { authorizeRole, createAuthenticateToken } from './auth.js';
 import { createAuthRouter, issueOrReuseOtp } from './authRoutes.js';
 import { sendVerificationEmail } from './otpMailer.js';
-import { auditClinicalRecordRead, getAdminAppointments } from './clinicalPrivacy.js';
+import { isAccountRole, normalizeLegacyRole, validateAccountRoleChange } from './accountRoles.js';
+import { auditClinicalRecordRead, getStaffAppointments } from './clinicalPrivacy.js';
 import { persistConsentAcknowledgment, validateConsentAcknowledgment } from './appointmentConsent.js';
 import { buildBookingNotification, buildStatusNotification } from './appointmentNotifications.js';
 import { isNotificationEmailEnabled, sendNotificationEmail } from './notificationMailer.js';
@@ -88,7 +89,7 @@ const createNotification = (queryable, notification) => saveNotification(queryab
     { emailEnabled: isNotificationEmailEnabled() });
 
 const notifyActiveAdmins = async (queryable, notification) => {
-    const { rows } = await queryable.query("SELECT user_id FROM users WHERE role='admin' AND is_active=TRUE");
+    const { rows } = await queryable.query("SELECT user_id FROM users WHERE role='staff' AND is_active=TRUE");
     for (const { user_id: userId } of rows) {
         await createNotification(queryable, { ...notification, userId, dedupeKey: `${notification.dedupeKey}:admin:${userId}` });
     }
@@ -321,7 +322,7 @@ app.patch('/api/notifications/read-all', authenticateToken, async (req, res) => 
     }
 });
 
-app.get('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/attendance-policy', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(
             'SELECT self_checkin_enabled, timezone, opens_minutes_before, closes_minutes_after, updated_by, updated_at FROM clinic_attendance_policy WHERE id=1'
@@ -332,14 +333,14 @@ app.get('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin
     }
 });
 
-app.get('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointment-policy', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query('SELECT * FROM clinic_appointment_policy WHERE id=1');
         res.json(rows[0]);
     } catch (error) { handleError(res, 'Fetching appointment policy', error); }
 });
 
-app.put('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.put('/api/admin/appointment-policy', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const { pending_requests_reserve_capacity, pending_expiration_minutes, max_active_appointments_per_student,
         student_cancellation_deadline_hours, clinic_timezone, reminder_offsets_minutes, reason } = req.body || {};
     const validNullableInt = (value, min, max) => value === null || value === undefined
@@ -392,13 +393,13 @@ app.put('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admi
     } finally { client.release(); }
 });
 
-app.put('/api/admin/attendance-policy', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.put('/api/admin/attendance-policy', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const { self_checkin_enabled, timezone, opens_minutes_before, closes_minutes_after } = req.body || {};
     if (typeof self_checkin_enabled !== 'boolean'
         || (self_checkin_enabled && (typeof timezone !== 'string' || !timezone.trim() || timezone.length > 100
             || !Number.isInteger(opens_minutes_before) || opens_minutes_before < 0 || opens_minutes_before > 1440
             || !Number.isInteger(closes_minutes_after) || closes_minutes_after < 0 || closes_minutes_after > 1440))) {
-        return res.status(400).json({ error: 'Enabled self check-in requires a timezone and valid before/after windows (0–1440 minutes)' });
+        return res.status(400).json({ error: 'Enabled self check-in requires a timezone and valid before/after windows (0\u20131440 minutes)' });
     }
     const client = await pool.connect();
     try {
@@ -513,7 +514,7 @@ app.post('/api/appointments/:id/check-in', authenticateToken, authorizeRole(['st
     }
 });
 
-app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/attendance', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const date = req.query.date;
     if (date && !isValidDateOnly(date)) return res.status(400).json({ error: 'Choose a valid date' });
     try {
@@ -535,7 +536,7 @@ app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin']), as
     }
 });
 
-app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { status, reason } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !['checked_in', 'late', 'no_show', 'excused'].includes(status)
         || (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000))
@@ -589,7 +590,7 @@ app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRo
     }
 });
 
-app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
         const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1', [Number(req.params.id)]);
@@ -608,7 +609,7 @@ app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, aut
     }
 });
 
-app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const date = req.query.date;
     if (date && !isValidDateOnly(date)) return res.status(400).json({ error: 'Choose a valid queue date' });
     try {
@@ -635,7 +636,7 @@ app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['admin']),
     }
 });
 
-app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.appointmentId)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     const client = await pool.connect();
     try {
@@ -683,7 +684,7 @@ app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorize
     }
 });
 
-app.patch('/api/admin/waiting-queue/:entryId/status', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.patch('/api/admin/waiting-queue/:entryId/status', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { status, reason } = req.body || {};
     if (!accountIdIsValid(req.params.entryId) || !['waiting', 'called', 'removed'].includes(status)
         || (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000))
@@ -799,7 +800,7 @@ const updateOwnProfile = (role) => async (req, res) => {
              WHERE user_id=$7 AND role=$8
              RETURNING user_id AS id, first_name, last_name, email, student_number, course, year_level, section,
                        position, contact_number, role, is_active, created_by, created_at, updated_at`,
-            [first_name.trim(), last_name.trim(), normalizedEmail, optionalText(contact_number), role === 'admin', optionalText(position), req.user.id, role]);
+            [first_name.trim(), last_name.trim(), normalizedEmail, optionalText(contact_number), role === 'staff', optionalText(position), req.user.id, role]);
         const challenge = emailChanged ? await issueOrReuseOtp(client, {
             userId: req.user.id, email: normalizedEmail, jwtSecret: JWT_SECRET, sendEmail: sendVerificationEmail
         }) : null;
@@ -820,8 +821,8 @@ const updateOwnProfile = (role) => async (req, res) => {
 
 app.get('/api/student/profile', authenticateToken, authorizeRole(['student']), getOwnProfile('student'));
 app.put('/api/student/profile', authenticateToken, authorizeRole(['student']), updateOwnProfile('student'));
-app.get('/api/admin/profile', authenticateToken, authorizeRole(['admin']), getOwnProfile('admin'));
-app.put('/api/admin/profile', authenticateToken, authorizeRole(['admin']), updateOwnProfile('admin'));
+app.get('/api/admin/profile', authenticateToken, authorizeRole(['staff']), getOwnProfile('staff'));
+app.put('/api/admin/profile', authenticateToken, authorizeRole(['staff']), updateOwnProfile('staff'));
 
 // ========================================
 // STUDENT: VIEW OWN APPOINTMENTS
@@ -903,7 +904,7 @@ app.get('/api/appointments/:id/information-requests', authenticateToken, authori
     }
 });
 
-app.get('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
         const { rows } = await pool.query(
@@ -923,7 +924,7 @@ app.get('/api/admin/appointments/:id/information-requests', authenticateToken, a
     }
 });
 
-app.post('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.post('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { question } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !hasText(question) || question.trim().length > 1000) {
         return res.status(400).json({ error: 'Provide a valid appointment and question (up to 1000 characters)' });
@@ -1002,7 +1003,7 @@ const validateProposalSlot = async (client, appointmentId, userId, scheduleId, d
         `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time
          FROM staff_schedules ss JOIN users staff ON staff.user_id=ss.user_id
          WHERE ss.id=$1 AND ss.is_available=TRUE AND ss.available_date=$2::date AND ss.available_date>=CURRENT_DATE
-           AND staff.role='admin' AND staff.is_active=TRUE FOR UPDATE OF ss`, [scheduleId, date]
+           AND staff.role='staff' AND staff.is_active=TRUE FOR UPDATE OF ss`, [scheduleId, date]
     );
     const schedule = scheduleResult.rows[0];
     if (!schedule) return { error: 'The proposed schedule is unavailable', status: 400 };
@@ -1056,7 +1057,7 @@ app.get('/api/appointments/:id/schedule-proposals', authenticateToken, authorize
     }
 });
 
-app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
         const { rows } = await pool.query(
@@ -1074,7 +1075,7 @@ app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, aut
     }
 });
 
-app.post('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.post('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { schedule_id, date, time, message } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !accountIdIsValid(String(schedule_id ?? ''))
         || !isValidDateOnly(date) || !isValidTime(time) || (message !== undefined && (typeof message !== 'string' || message.trim().length > 1000))) {
@@ -1211,7 +1212,7 @@ app.post('/api/appointments/:id/reschedule-requests', authenticateToken, authori
             `SELECT ss.id, ss.user_id FROM staff_schedules ss JOIN users staff ON staff.user_id=ss.user_id
              WHERE ss.id=$1 AND ss.is_available=TRUE AND ss.available_date=$2::date
                AND ss.available_date >= CURRENT_DATE AND $3::time >= ss.start_time AND $3::time < ss.end_time
-               AND staff.role='admin' AND staff.is_active=TRUE FOR UPDATE OF ss`,
+               AND staff.role='staff' AND staff.is_active=TRUE FOR UPDATE OF ss`,
             [Number(schedule_id), appointment_date, appointment_time]
         );
         if (!schedule.rows[0]) {
@@ -1353,7 +1354,7 @@ app.post(
                  WHERE ss.id = $1 AND ss.is_available = TRUE
                    AND ss.available_date = $2::date AND ss.available_date >= CURRENT_DATE
                    AND $3::time >= ss.start_time AND $3::time < ss.end_time
-                   AND staff.role = 'admin' AND staff.is_active = TRUE
+                   AND staff.role = 'staff' AND staff.is_active = TRUE
                  FOR UPDATE OF ss`,
                 [Number(schedule_id), date, time]
             );
@@ -1606,7 +1607,7 @@ app.get('/api/student/records', authenticateToken, authorizeRole(['student']), a
 app.get(
     '/api/admin/dashboard-stats',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         try {
             const [appointments, students, records] = await Promise.all([
@@ -1628,7 +1629,7 @@ app.get(
     }
 );
 
-app.get('/api/admin/reports/appointments', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/reports/appointments', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { from, to, appointment_type_id, staff_id } = req.query;
     if ((from && !isValidDateOnly(from)) || (to && !isValidDateOnly(to))
         || (from && to && from > to)
@@ -1679,9 +1680,9 @@ app.get('/api/admin/reports/appointments', authenticateToken, authorizeRole(['ad
 // ========================================
 
 
-app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointments', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     try {
-        const rows = await getAdminAppointments(pool);
+        const rows = await getStaffAppointments(pool);
         await auditClinicalRecordRead(pool, {
             actorId: req.user.id, actorRole: req.user.role, resource: 'appointments.sensitive_list',
             subjectType: 'appointment', subjectIds: rows.map(row => row.id)
@@ -1692,7 +1693,7 @@ app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin']), 
     }
 });
 
-app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
         const { rows } = await pool.query(
@@ -1716,7 +1717,7 @@ app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(
     }
 });
 
-app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     try {
         const { rows } = await pool.query(
             `SELECT r.id, r.appointment_id, r.student_id, r.requested_date, r.requested_time,
@@ -1736,7 +1737,7 @@ app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['adm
     }
 });
 
-app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { status, reason } = req.body || {};
     const nextStatus = typeof status === 'string' ? status.toLowerCase() : '';
     if (!accountIdIsValid(req.params.id) || !['approved', 'rejected'].includes(nextStatus)) {
@@ -1797,7 +1798,7 @@ app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole
             `SELECT ss.id, ss.user_id FROM staff_schedules ss JOIN users staff ON staff.user_id=ss.user_id
              WHERE ss.id=$1 AND ss.is_available=TRUE AND ss.available_date=$2::date
                AND ss.available_date >= CURRENT_DATE AND $3::time >= ss.start_time AND $3::time < ss.end_time
-               AND staff.role='admin' AND staff.is_active=TRUE FOR UPDATE OF ss`,
+               AND staff.role='staff' AND staff.is_active=TRUE FOR UPDATE OF ss`,
             [request.rows[0].requested_schedule_id, request.rows[0].requested_date, request.rows[0].requested_time]
         );
         if (!schedule.rows[0]) {
@@ -1869,7 +1870,7 @@ app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole
 app.patch(
     '/api/admin/appointments/:id/status',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         const allowedStatuses = [
             'pending',
@@ -2066,7 +2067,7 @@ app.patch(
 app.patch(
     '/api/admin/appointments/:id/reschedule',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         const { appointment_date, appointment_time } = req.body || {};
 
@@ -2098,7 +2099,7 @@ app.patch(
                      FROM staff_schedules ss JOIN users staff ON staff.user_id = ss.user_id
                      WHERE ss.is_available = TRUE AND ss.available_date = $1::date
                        AND ss.available_date >= CURRENT_DATE AND $2::time >= ss.start_time AND $2::time < ss.end_time
-                       AND staff.role = 'admin' AND staff.is_active = TRUE
+                       AND staff.role = 'staff' AND staff.is_active = TRUE
                      ORDER BY ss.id LIMIT 1 FOR UPDATE OF ss`,
                     [appointment_date, appointment_time]
                 );
@@ -2162,7 +2163,7 @@ app.patch(
 app.post(
     '/api/admin/schedules',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         const {
             available_date,
@@ -2240,7 +2241,7 @@ app.post(
 // APPOINTMENT TYPES
 // ========================================
 
-app.get('/api/admin/clinic-hours', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/clinic-hours', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query('SELECT weekday, open_time::text AS open_time, close_time::text AS close_time, is_closed, updated_at FROM clinic_operating_hours ORDER BY weekday');
         res.json(rows);
@@ -2249,7 +2250,7 @@ app.get('/api/admin/clinic-hours', authenticateToken, authorizeRole(['admin']), 
     }
 });
 
-app.put('/api/admin/clinic-hours/:weekday', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.put('/api/admin/clinic-hours/:weekday', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const weekday = Number(req.params.weekday);
     const { open_time, close_time, is_closed } = req.body || {};
     if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6 || typeof is_closed !== 'boolean'
@@ -2294,7 +2295,9 @@ app.put('/api/admin/clinic-hours/:weekday', authenticateToken, authorizeRole(['a
         await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'clinic_hours_updated', $3)`,
             [req.user.id, req.user.role, JSON.stringify({ weekday, is_closed, affected_appointments: affected.rows.length })]);
         await client.query('COMMIT');
-        res.json({ clinic_hours: rows[0], affected_appointments: affected.rows });
+        const response = { clinic_hours: rows[0], affected_appointments_count: affected.rows.length };
+        if (req.user.role === 'staff') response.affected_appointments = affected.rows;
+        res.json(response);
     } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         handleError(res, 'Updating clinic hours', error);
@@ -2303,7 +2306,7 @@ app.put('/api/admin/clinic-hours/:weekday', authenticateToken, authorizeRole(['a
     }
 });
 
-app.get('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(
             `SELECT e.id, e.staff_id, e.kind, e.start_date::text AS start_date, e.end_date::text AS end_date,
@@ -2319,7 +2322,7 @@ app.get('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['adm
     }
 });
 
-app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const { kind, start_date, end_date, start_time, end_time, reason } = req.body || {};
     const staffId = Object.hasOwn(req.body, 'staff_id')
         ? (req.body.staff_id == null ? null : Number(req.body.staff_id))
@@ -2333,7 +2336,7 @@ app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['ad
         return res.status(400).json({ error: 'Provide a valid date range, exception type, reason, and matching optional time range' });
     }
     if (staffId !== null) {
-        const staff = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='admin'", [staffId]);
+        const staff = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='staff'", [staffId]);
         if (!staff.rows[0]) return res.status(400).json({ error: 'Choose an existing clinic staff account or the entire clinic' });
     }
     const client = await pool.connect();
@@ -2374,7 +2377,9 @@ app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['ad
         await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'schedule_exception_created', $3)`,
             [req.user.id, req.user.role, JSON.stringify({ exception_id: rows[0].id, kind, affected_appointments: affected.rows.length })]);
         await client.query('COMMIT');
-        res.status(201).json({ exception: rows[0], affected_appointments: affected.rows });
+        const response = { exception: rows[0], affected_appointments_count: affected.rows.length };
+        if (req.user.role === 'staff') response.affected_appointments = affected.rows;
+        res.status(201).json(response);
     } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         handleError(res, 'Creating schedule exception', error);
@@ -2383,7 +2388,7 @@ app.post('/api/admin/schedule-exceptions', authenticateToken, authorizeRole(['ad
     }
 });
 
-app.patch('/api/admin/schedule-exceptions/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.patch('/api/admin/schedule-exceptions/:id', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id) || typeof req.body?.is_active !== 'boolean') {
         return res.status(400).json({ error: 'Provide an exception id and active state' });
     }
@@ -2434,7 +2439,7 @@ app.get('/api/appointment-consent', authenticateToken, authorizeRole(['student']
     }
 });
 
-app.get('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointment-consent', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(`SELECT version, disclaimer_text, required_documents, require_signature
             FROM clinic_appointment_consent_policy WHERE id=1`);
@@ -2445,7 +2450,7 @@ app.get('/api/admin/appointment-consent', authenticateToken, authorizeRole(['adm
     }
 });
 
-app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const { disclaimer_text, required_documents, require_signature } = req.body || {};
     if (typeof disclaimer_text !== 'string' || !disclaimer_text.trim() || disclaimer_text.trim().length > 10000
         || !Array.isArray(required_documents) || required_documents.length > 20
@@ -2468,7 +2473,7 @@ app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['adm
     }
 });
 
-app.get('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/appointment-types', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(`SELECT ${appointmentTypeFields} FROM appointment_types ORDER BY name`);
         res.json(rows);
@@ -2477,7 +2482,7 @@ app.get('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin
     }
 });
 
-app.post('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.post('/api/admin/appointment-types', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const body = req.body || {};
     if (!validAppointmentType(body)) return res.status(400).json({ error: 'Provide a name, valid duration, and valid appointment type settings' });
     try {
@@ -2497,7 +2502,7 @@ app.post('/api/admin/appointment-types', authenticateToken, authorizeRole(['admi
     }
 });
 
-app.patch('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.patch('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const { is_active } = req.body || {};
     if (!accountIdIsValid(req.params.id) || typeof is_active !== 'boolean') {
         return res.status(400).json({ error: 'A valid appointment type and availability value are required' });
@@ -2515,7 +2520,7 @@ app.patch('/api/admin/appointment-types/:id', authenticateToken, authorizeRole([
     }
 });
 
-app.put('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.put('/api/admin/appointment-types/:id', authenticateToken, authorizeRole(['staff', 'super_admin']), async (req, res) => {
     const body = req.body || {};
     if (!accountIdIsValid(req.params.id) || !validAppointmentType(body)) {
         return res.status(400).json({ error: 'Provide a name, valid duration, and valid appointment type settings' });
@@ -2563,7 +2568,7 @@ app.get('/api/available-slots', authenticateToken, authorizeRole(['student']), a
                     u.first_name AS staff_first_name, u.last_name AS staff_last_name
              FROM staff_schedules ss JOIN users u ON u.user_id=ss.user_id
              WHERE ss.is_available=TRUE AND ss.available_date=$1::date AND ss.available_date>=CURRENT_DATE
-               AND u.role='admin' AND u.is_active=TRUE AND ($2::int IS NULL OR ss.id=$2)
+               AND u.role='staff' AND u.is_active=TRUE AND ($2::int IS NULL OR ss.id=$2)
              ORDER BY ss.start_time, ss.id`,
             [date, schedule_id === undefined ? null : Number(schedule_id)]
         );
@@ -2661,7 +2666,7 @@ app.get(
                  WHERE ss.is_available = TRUE
                    AND ss.available_date >= CURRENT_DATE
                    AND ad.is_active = TRUE
-                   AND ad.role = 'admin'
+                   AND ad.role = 'staff'
                  ORDER BY
                     ss.available_date,
                     ss.start_time`
@@ -2681,7 +2686,7 @@ app.get(
 app.get(
     '/api/admin/schedules',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(
@@ -2709,7 +2714,7 @@ app.get(
     }
 );
 
-app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { available_date, start_time, end_time } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !isValidDateOnly(available_date)
         || !isValidTime(start_time) || !isValidTime(end_time)
@@ -2725,7 +2730,7 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin']),
         const current = await pool.query('SELECT user_id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
         if (!current.rows[0]) {
             const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
-            return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member’s schedule' : 'Schedule not found' });
+            return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member\'s schedule' : 'Schedule not found' });
         }
         const overlap = await pool.query(
             `SELECT 1 FROM staff_schedules
@@ -2759,7 +2764,7 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin']),
         [available_date, start_time, end_time, req.body.is_available ?? null, Number(req.params.id)]);
         if (!rows[0]) {
             const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
-            return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member’s schedule' : 'Schedule not found' });
+            return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member\'s schedule' : 'Schedule not found' });
         }
         await logActivity(req.user.id, req.user.role, 'schedule_updated', { schedule_id: rows[0].id, available_date });
         res.json({ message: 'Schedule updated successfully', schedule: rows[0] });
@@ -2768,7 +2773,7 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin']),
     }
 });
 
-app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id) || typeof req.body?.is_available !== 'boolean') return res.status(400).json({ error: 'Availability must be true or false' });
     try {
         if (!req.body.is_available) {
@@ -2789,7 +2794,7 @@ app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeR
             [req.body.is_available, Number(req.params.id)]);
         if (!rows[0]) {
             const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
-            return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot change another staff member’s schedule' : 'Schedule not found' });
+            return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot change another staff member\'s schedule' : 'Schedule not found' });
         }
         await logActivity(req.user.id, req.user.role, 'schedule_availability_updated', { schedule_id: rows[0].id, is_available: rows[0].is_available });
         res.json({ message: 'Schedule availability updated', schedule: rows[0] });
@@ -2805,7 +2810,7 @@ app.patch('/api/admin/schedules/:id/availability', authenticateToken, authorizeR
 app.get(
     '/api/admin/patient-records/stats',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(`
@@ -2843,7 +2848,7 @@ app.get(
 app.get(
     '/api/admin/patient-records/students',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(`
@@ -2888,7 +2893,7 @@ app.get(
 app.get(
     '/api/admin/patient-records/activity',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(`
@@ -2917,7 +2922,7 @@ app.get(
 app.get(
     '/api/admin/patient-records/:id/history',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Student ID is invalid' });
         try {
@@ -2953,7 +2958,7 @@ app.get(
     }
 );
 
-app.get('/api/admin/students', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/students', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     try {
         const { rows } = await pool.query(
             "SELECT user_id as id, CONCAT(first_name, ' ', last_name) as full_name, student_number as school_id FROM users WHERE role = 'student' ORDER BY first_name ASC"
@@ -2969,7 +2974,7 @@ app.get('/api/admin/students', authenticateToken, authorizeRole(['admin']), asyn
     }
 });
 
-app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
     try {
         const student = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='student'", [Number(req.params.studentId)]);
@@ -2988,7 +2993,7 @@ app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, au
     } catch (error) { handleError(res, 'Fetching patient documents', error); }
 });
 
-app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
     const contentLength = Number(req.get('content-length'));
     if (!Number.isSafeInteger(contentLength) || contentLength < 1) return res.status(411).json({ error: 'Document content length is required' });
@@ -3023,7 +3028,7 @@ app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, a
     } catch (error) { handleError(res, 'Uploading patient document', error); }
 });
 
-app.get('/api/admin/patient-documents/:id/download', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/patient-documents/:id/download', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
     try {
         const { rows } = await pool.query('SELECT id, student_id, file_name, mime_type, file_data FROM patient_documents WHERE id=$1', [Number(req.params.id)]);
@@ -3038,7 +3043,7 @@ app.get('/api/admin/patient-documents/:id/download', authenticateToken, authoriz
     } catch (error) { handleError(res, 'Downloading patient document', error); }
 });
 
-app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
     try {
         const { rows } = await pool.query('DELETE FROM patient_documents WHERE id=$1 RETURNING id, student_id', [Number(req.params.id)]);
@@ -3051,7 +3056,7 @@ app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(
 app.get(
     '/api/admin/records',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(
@@ -3092,7 +3097,7 @@ app.get(
 app.post(
     '/api/admin/records',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         const {
             user_id,
@@ -3259,7 +3264,7 @@ app.post(
     }
 );
 
-app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Record ID is invalid' });
     try {
         const record = await pool.query('SELECT user_id FROM patient_records WHERE id=$1', [Number(req.params.id)]);
@@ -3277,7 +3282,7 @@ app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['
     }
 });
 
-app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) {
         return res.status(400).json({ error: 'Record ID is invalid' });
     }
@@ -3352,7 +3357,7 @@ app.post('/api/appointments/:id/follow-ups', authenticateToken, authorizeRole(['
             [appointment.rows[0].id, appointment.rows[0].record_id, req.user.id,
                 appointment.rows[0].follow_up_recommendation, req.body?.requested_date || null]
         );
-        const admins = await client.query("SELECT user_id FROM users WHERE role='admin' AND is_active=TRUE");
+        const admins = await client.query("SELECT user_id FROM users WHERE role='staff' AND is_active=TRUE");
         for (const admin of admins.rows) await createNotification(client, {
             userId: admin.user_id, appointmentId: appointment.rows[0].id, type: 'follow_up_requested',
             title: 'Follow-up appointment requested', message: 'A student requested follow-up care. Review the request in Follow-ups.',
@@ -3398,7 +3403,7 @@ app.patch('/api/appointments/:appointmentId/follow-ups/:id/cancel', authenticate
     }
 });
 
-app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const status = req.query.status;
     if (status && !['requested', 'scheduled', 'declined', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Follow-up status filter is invalid' });
     try {
@@ -3419,7 +3424,7 @@ app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin']), as
     }
 });
 
-app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['admin']), async (req, res) => {
+app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['staff']), async (req, res) => {
     const { status, related_appointment_id, reason } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !['scheduled', 'declined'].includes(status)
         || (status === 'scheduled' && !accountIdIsValid(String(related_appointment_id ?? '')))
@@ -3595,7 +3600,7 @@ app.get(
 app.get(
     '/api/admin/users/search/:studentId',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     async (req, res) => {
         try {
             const { rows } = await pool.query(
@@ -3647,12 +3652,12 @@ app.get(
     async (req, res) => {
         try {
             const { rows } = await pool.query(`SELECT COUNT(*) FILTER (WHERE role='student')::int AS students,
-                    COUNT(*) FILTER (WHERE role='admin')::int AS admins,
+                    COUNT(*) FILTER (WHERE role='staff')::int AS admins,
                     COUNT(*) FILTER (WHERE role='super_admin')::int AS super_admins,
                     COUNT(*)::int AS total, COUNT(*) FILTER (WHERE is_active)::int AS active,
                     COUNT(*) FILTER (WHERE NOT is_active)::int AS inactive FROM users`);
             const counts = rows[0];
-            res.json({ accounts: { students: { total: counts.students }, admins: { total: counts.admins },
+            res.json({ accounts: { students: { total: counts.students }, staff: { total: counts.admins }, admins: { total: counts.admins },
                 superAdmins: { total: counts.super_admins }, total: counts.total, active: counts.active, inactive: counts.inactive } });
         } catch (error) {
             handleError(res, 'Fetching Super Admin dashboard', error);
@@ -3677,7 +3682,7 @@ const accountListQuery = (req, role) => {
         const parameter = `$${values.length}`;
         filters.push(role === 'student'
             ? `(first_name ILIKE ${parameter} OR last_name ILIKE ${parameter} OR concat_ws(' ', first_name, last_name) ILIKE ${parameter} OR email ILIKE ${parameter} OR student_number ILIKE ${parameter})`
-            : role === 'admin'
+            : role === 'staff'
                 ? `(first_name ILIKE ${parameter} OR last_name ILIKE ${parameter} OR concat_ws(' ', first_name, last_name) ILIKE ${parameter} OR email ILIKE ${parameter} OR position ILIKE ${parameter})`
                 : `(first_name ILIKE ${parameter} OR last_name ILIKE ${parameter} OR concat_ws(' ', first_name, last_name) ILIKE ${parameter} OR email ILIKE ${parameter})`);
     }
@@ -3685,7 +3690,7 @@ const accountListQuery = (req, role) => {
     if (role === 'student') {
         if (hasText(req.query.course)) add('course ILIKE ?', req.query.course.trim());
         if (hasText(req.query.year_level)) add('year_level ILIKE ?', req.query.year_level.trim());
-    } else if (role === 'admin' && hasText(req.query.position)) add('position ILIKE ?', req.query.position.trim());
+    } else if (role === 'staff' && hasText(req.query.position)) add('position ILIKE ?', req.query.position.trim());
     return { values, where: filters.join(' AND ') };
 };
 
@@ -3698,7 +3703,8 @@ const sendManagedAccountList = (role) => async (req, res) => {
                     (SELECT NULLIF(BTRIM(CONCAT_WS(' ', creator.first_name, creator.last_name)), '')
                      FROM users creator WHERE creator.user_id=users.created_by) AS creator_name
              FROM users WHERE ${where} ORDER BY created_at DESC`, values);
-        res.json(rows.map(row => ({ ...row, role, name: fullName(row), account_status: row.is_active ? 'active' : 'inactive' })));
+        const canonicalRole = normalizeLegacyRole(role);
+        res.json(rows.map(row => ({ ...row, role: canonicalRole, name: fullName(row), account_status: row.is_active ? 'active' : 'inactive' })));
     } catch (error) {
         handleError(res, `Fetching ${role} accounts`, error);
     }
@@ -3714,7 +3720,8 @@ const getManagedAccount = (role) => async (req, res) => {
              FROM users u LEFT JOIN users creator ON creator.user_id = u.created_by
              WHERE u.user_id = $1 AND u.role = $2`, [Number(req.params.id), role]);
         if (!rows[0]) return res.status(404).json({ error: 'Account not found' });
-        res.json({ ...rows[0], role, name: fullName(rows[0]), account_status: rows[0].is_active ? 'active' : 'inactive' });
+        const canonicalRole = normalizeLegacyRole(role);
+        res.json({ ...rows[0], role: canonicalRole, name: fullName(rows[0]), account_status: rows[0].is_active ? 'active' : 'inactive' });
     } catch (error) {
         handleError(res, `Fetching ${role} profile`, error);
     }
@@ -3733,7 +3740,7 @@ const updateManagedAccount = (role) => async (req, res) => {
     if (role === 'student') {
         values.push(body.student_number.trim(), optionalText(body.course), optionalText(body.year_level), optionalText(body.section), optionalText(body.contact_number));
         assignments += ', student_number=$4, course=$5, year_level=$6, section=$7, contact_number=$8';
-    } else if (role === 'admin') {
+    } else if (role === 'staff') {
         values.push(optionalText(body.position), optionalText(body.contact_number));
         assignments += ', position=$4, contact_number=$5';
     } else {
@@ -3776,9 +3783,12 @@ const updateManagedAccount = (role) => async (req, res) => {
 app.get('/api/super-admin/students', authenticateToken, authorizeRole(['super_admin']), sendManagedAccountList('student'));
 app.get('/api/super-admin/students/:id', authenticateToken, authorizeRole(['super_admin']), getManagedAccount('student'));
 app.put('/api/super-admin/students/:id', authenticateToken, authorizeRole(['super_admin']), updateManagedAccount('student'));
-app.get('/api/super-admin/admins', authenticateToken, authorizeRole(['super_admin']), sendManagedAccountList('admin'));
-app.get('/api/super-admin/admins/:id', authenticateToken, authorizeRole(['super_admin']), getManagedAccount('admin'));
-app.put('/api/super-admin/admins/:id', authenticateToken, authorizeRole(['super_admin']), updateManagedAccount('admin'));
+app.get('/api/super-admin/staff', authenticateToken, authorizeRole(['super_admin']), sendManagedAccountList('staff'));
+app.get('/api/super-admin/staff/:id', authenticateToken, authorizeRole(['super_admin']), getManagedAccount('staff'));
+app.put('/api/super-admin/staff/:id', authenticateToken, authorizeRole(['super_admin']), updateManagedAccount('staff'));
+app.get('/api/super-admin/admins', authenticateToken, authorizeRole(['super_admin']), sendManagedAccountList('staff'));
+app.get('/api/super-admin/admins/:id', authenticateToken, authorizeRole(['super_admin']), getManagedAccount('staff'));
+app.put('/api/super-admin/admins/:id', authenticateToken, authorizeRole(['super_admin']), updateManagedAccount('staff'));
 app.get('/api/super-admin/super-admins', authenticateToken, authorizeRole(['super_admin']), sendManagedAccountList('super_admin'));
 app.get('/api/super-admin/super-admins/:id', authenticateToken, authorizeRole(['super_admin']), getManagedAccount('super_admin'));
 app.put('/api/super-admin/super-admins/:id', authenticateToken, authorizeRole(['super_admin']), updateManagedAccount('super_admin'));
@@ -3807,7 +3817,7 @@ app.get(
                     created_by,
                     created_at
                  FROM users
-                 WHERE role IN ('student', 'admin', 'super_admin')
+                 WHERE role IN ('student', 'staff', 'super_admin')
                  ORDER BY created_at DESC`
             );
 
@@ -3830,7 +3840,7 @@ app.get(
 // ========================================
 
 app.post(
-    '/api/super-admin/admins',
+    ['/api/super-admin/staff', '/api/super-admin/admins'],
     authenticateToken,
     authorizeRole(['super_admin']),
     async (req, res) => {
@@ -3892,7 +3902,7 @@ app.post(
                         created_by,
                         is_active
                     )
-                 VALUES ($1, $2, $3, $4, 'admin', $5, $6, $7, TRUE)
+                 VALUES ($1, $2, $3, $4, 'staff', $5, $6, $7, TRUE)
                  RETURNING
                     user_id,
                     first_name,
@@ -3916,18 +3926,19 @@ app.post(
             );
 
             await client.query(
-                `INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'admin_created', $3)`,
+                `INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'staff_created', $3)`,
                 [req.user.id, req.user.role, JSON.stringify({ user_id: rows[0].user_id, email: rows[0].email })]
             );
             await client.query('COMMIT');
 
             res.status(201).json({
                 message: 'Clinic staff account created successfully',
-                admin: {
+                staff: {
                     ...rows[0],
                     id: rows[0].user_id,
                     name: fullName(rows[0])
                 },
+                admin: { ...rows[0], id: rows[0].user_id, name: fullName(rows[0]) },
                 user: {
                     ...rows[0],
                     id: rows[0].user_id,
@@ -4047,6 +4058,79 @@ app.patch(
     }
 );
 
+app.patch('/api/super-admin/users/:id/role', authenticateToken, authorizeRole(['super_admin']), async (req, res) => {
+    const id = Number(req.params.id);
+    const { role } = req.body || {};
+    if (!accountIdIsValid(req.params.id) || !isAccountRole(role)) {
+        return res.status(400).json({ error: 'Provide a valid account ID and one of the supported account roles' });
+    }
+    if (id === req.user.id) return res.status(400).json({ error: 'You cannot change your own account role' });
+    let client;
+    try {
+        client = await pool.connect();
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock($1, $2)', [24791, 1]);
+        const found = await client.query(
+            'SELECT user_id, first_name, last_name, email, role, is_active, student_number FROM users WHERE user_id=$1 FOR UPDATE', [id]
+        );
+        const account = found.rows[0];
+        if (!account) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Account not found' });
+        }
+        let hasActiveClinicWork = false;
+        if (account.role === 'staff' && role !== 'staff') {
+            const clinicWork = await client.query(
+                `SELECT EXISTS (
+                    SELECT 1 FROM staff_schedules
+                    WHERE user_id=$1 AND is_available=TRUE AND available_date >= CURRENT_DATE
+                ) OR EXISTS (
+                    SELECT 1 FROM appointments a
+                    JOIN staff_schedules s ON s.id=a.schedule_id
+                    WHERE s.user_id=$1 AND a.status IN ('pending', 'confirmed', 'checked_in', 'in_consultation')
+                ) AS has_active_clinic_work`, [id]
+            );
+            hasActiveClinicWork = clinicWork.rows[0].has_active_clinic_work;
+        }
+        let activeSuperAdminCount = 0;
+        if (account.role === 'super_admin' && account.is_active && role !== 'super_admin') {
+            const activeCount = await client.query("SELECT COUNT(*)::int AS count FROM users WHERE role='super_admin' AND is_active=TRUE");
+            activeSuperAdminCount = activeCount.rows[0].count;
+        }
+        const validationError = validateAccountRoleChange({
+            accountId: id, actorId: req.user.id, currentRole: account.role, isActive: account.is_active,
+            studentNumber: hasText(req.body.student_number) ? req.body.student_number : account.student_number,
+            requestedRole: role, activeSuperAdminCount, hasActiveClinicWork
+        });
+        if (validationError) {
+            await client.query('ROLLBACK');
+            return res.status(validationError.status).json({ error: validationError.error });
+        }        const values = [role, id];
+        let studentNumberUpdate = '';
+        if (role === 'student' && hasText(req.body.student_number)) {
+            values.push(req.body.student_number.trim());
+            studentNumberUpdate = ', student_number=$3';
+        }
+        const updated = await client.query(
+            `UPDATE users SET role=$1${studentNumberUpdate}, updated_at=CURRENT_TIMESTAMP
+             WHERE user_id=$2
+             RETURNING user_id AS id, first_name, last_name, email, role, student_number, position, contact_number, is_active`, values
+        );
+        await client.query(
+            `INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'account_role_updated', $3)`,
+            [req.user.id, req.user.role, JSON.stringify({ account_id: id, previous_role: account.role, role })]
+        );
+        await client.query('COMMIT');
+        res.json({ user: { ...updated.rows[0], name: fullName(updated.rows[0]) } });
+    } catch (error) {
+        await client?.query('ROLLBACK').catch(() => {});
+        if (error.code === '23505') return res.status(409).json({ error: 'That student number is already assigned to another account' });
+        handleError(res, 'Updating account role', error);
+    } finally {
+        client?.release();
+    }
+});
+
 // ========================================
 // ADMIN & SUPER ADMIN: ACTIVITY LOGS
 // ========================================
@@ -4072,7 +4156,8 @@ const getActivityLogs = async (req, res) => {
                 case 'appointment_rescheduled': return `Appointment rescheduled to ${details?.appointment_date || ''}`.trim();
                 case 'schedule_created': return `Staff availability added for ${details?.available_date || ''}`.trim();
                 case 'consultation_saved': return `Consultation record documented (Appointment #${details?.appointment_id || ''})`.trim();
-                case 'admin_created': return `Staff account created: ${details?.email || ''}`.trim();
+                case 'admin_created':
+                case 'staff_created': return `Staff account created: ${details?.email || ''}`.trim();
                 case 'account_status_updated': return `Account status changed to ${details?.account_status || ''}`.trim();
                 default: return action.replace(/_/g, ' ');
             }
@@ -4089,7 +4174,7 @@ const getActivityLogs = async (req, res) => {
 app.get(
     '/api/admin/activity-logs',
     authenticateToken,
-    authorizeRole(['admin']),
+    authorizeRole(['staff']),
     getActivityLogs
 );
 
@@ -4114,7 +4199,7 @@ app.get(
                     target.email AS target_email, target.role AS target_role, target.is_active AS target_is_active
                 FROM (SELECT * FROM activity_logs
                       WHERE action IN ('student_registered', 'account_registered', 'super_admin_bootstrapped',
-                          'admin_created', 'super_admin_created', 'account_status_updated')
+                          'admin_created', 'staff_created', 'super_admin_created', 'account_status_updated', 'account_role_updated')
                       ORDER BY created_at DESC, id DESC LIMIT $1) l
                 LEFT JOIN users actor ON actor.user_id=l.actor_id
                 LEFT JOIN users target ON target.user_id::text=COALESCE(l.details->>'account_id', l.details->>'user_id')
@@ -4133,7 +4218,7 @@ app.get(
                     SELECT 1 FROM activity_logs logged
                     WHERE (account.role='student' AND logged.action='student_registered'
                             AND logged.details->>'student_number'=account.student_number)
-                       OR (account.role='admin' AND logged.action='admin_created'
+                       OR (account.role='staff' AND logged.action IN ('admin_created', 'staff_created')
                             AND logged.details->>'user_id'=account.user_id::text)
                        OR (account.role='super_admin' AND logged.action='super_admin_bootstrapped'
                             AND (logged.details->>'user_id'=account.user_id::text OR logged.details->>'email'=account.email))
@@ -4145,8 +4230,8 @@ app.get(
 
             const categories = {
                 student_registered: 'account_registration', account_registered: 'account_registration',
-                super_admin_bootstrapped: 'account_registration', admin_created: 'account_registration',
-                super_admin_created: 'account_registration', account_status_updated: 'account_status'
+                super_admin_bootstrapped: 'account_registration', admin_created: 'account_registration', staff_created: 'account_registration',
+                super_admin_created: 'account_registration', account_status_updated: 'account_status', account_role_updated: 'account_role'
             };
             const formatted = rows.map(row => {
                 const details = row.details && typeof row.details === 'object' && !Array.isArray(row.details) ? row.details : {};
@@ -4156,6 +4241,8 @@ app.get(
                     case 'student_registered': description = `Student account registered: ${targetLabel}`; break;
                     case 'account_registered': description = `${row.target_role || 'Account'} account registered: ${targetLabel}`; break;
                     case 'admin_created': description = `Clinic staff account created: ${targetLabel}`; break;
+                    case 'staff_created': description = `Clinic staff account created: ${targetLabel}`; break;
+                    case 'account_role_updated': description = `Account role changed to ${row.details?.role || 'updated'}`; break;
                     case 'super_admin_bootstrapped': description = `Super Admin account created: ${targetLabel}`; break;
                     case 'account_status_updated': description = `Account ${details.account_status === 'active' ? 'activated' : details.account_status === 'inactive' ? 'deactivated' : 'status updated'}: ${targetLabel}`; break;
                     default: description = row.action.replace(/_/g, ' ');

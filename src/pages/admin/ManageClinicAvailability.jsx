@@ -9,7 +9,7 @@ export default function ManageClinicAvailability() {
     const { user } = useContext(AuthContext);
     const [hours, setHours] = useState([]);
     const [exceptions, setExceptions] = useState([]);
-    const [exceptionForm, setExceptionForm] = useState(blankException);
+    const [exceptionForm, setExceptionForm] = useState(() => ({ ...blankException, staff_id: user?.role === 'super_admin' ? 'all' : 'self' }));
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
     const [affectedAppointments, setAffectedAppointments] = useState([]);
@@ -64,8 +64,9 @@ export default function ManageClinicAvailability() {
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Could not save clinic hours.');
             setAffectedAppointments(data.affected_appointments || []);
-            setMessage(data.affected_appointments?.length
-                ? `${days[weekday]} hours saved. ${data.affected_appointments.length} appointment${data.affected_appointments.length === 1 ? ' may' : 's may'} be affected; review the list below.`
+            const affectedCount = data.affected_appointments_count ?? data.affected_appointments?.length ?? 0;
+            setMessage(affectedCount
+                ? `${days[weekday]} hours saved. ${affectedCount} appointment${affectedCount === 1 ? ' may' : 's may'} be affected.${user.role === 'staff' ? ' Review the list below.' : ''}`
                 : `${days[weekday]} hours saved. No current appointments fall outside them.`);
             await load();
         } catch (reason) { setError(reason.message); }
@@ -78,7 +79,7 @@ export default function ManageClinicAvailability() {
         try {
             const body = {
                 ...exceptionForm,
-                staff_id: exceptionForm.staff_id === 'all' ? null : user.user_id,
+                staff_id: user.role === 'super_admin' || exceptionForm.staff_id === 'all' ? null : user.user_id,
                 end_date: exceptionForm.end_date || exceptionForm.start_date,
                 start_time: exceptionForm.all_day ? null : exceptionForm.start_time,
                 end_time: exceptionForm.all_day ? null : exceptionForm.end_time
@@ -89,10 +90,11 @@ export default function ManageClinicAvailability() {
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Could not add schedule exception.');
-            setExceptionForm(blankException);
+            setExceptionForm({ ...blankException, staff_id: user.role === 'super_admin' ? 'all' : 'self' });
             setAffectedAppointments(data.affected_appointments || []);
-            setMessage(data.affected_appointments?.length
-                ? `Schedule exception saved. ${data.affected_appointments.length} appointment${data.affected_appointments.length === 1 ? ' may' : 's may'} be affected; review the list below.`
+            const affectedCount = data.affected_appointments_count ?? data.affected_appointments?.length ?? 0;
+            setMessage(affectedCount
+                ? `Schedule exception saved. ${affectedCount} appointment${affectedCount === 1 ? ' may' : 's may'} be affected.${user.role === 'staff' ? ' Review the list below.' : ''}`
                 : 'Schedule exception saved. No current appointments overlap it.');
             await load();
         } catch (reason) { setError(reason.message); }
@@ -240,7 +242,7 @@ export default function ManageClinicAvailability() {
         <section className="section-card form-card"><h2>Schedule exception</h2>
             <form className="appointment-form" onSubmit={createException}>
                 <div className="form-group"><label htmlFor="exception-kind">Type</label><select id="exception-kind" value={exceptionForm.kind} onChange={event => setExceptionForm({ ...exceptionForm, kind: event.target.value })}>{['break', 'leave', 'closure', 'unavailable'].map(kind => <option key={kind} value={kind}>{kind}</option>)}</select></div>
-                <div className="form-group"><label htmlFor="exception-scope">Applies to</label><select id="exception-scope" value={exceptionForm.staff_id} onChange={event => setExceptionForm({ ...exceptionForm, staff_id: event.target.value })}><option value="self">My schedule</option><option value="all">Entire clinic</option></select></div>
+                <div className="form-group"><label htmlFor="exception-scope">Applies to</label><select id="exception-scope" value={exceptionForm.staff_id} onChange={event => setExceptionForm({ ...exceptionForm, staff_id: event.target.value })}>{user?.role === 'staff' && <option value="self">My schedule</option>}<option value="all">Entire clinic</option></select></div>
                 <div className="form-group"><label htmlFor="exception-start-date">Start date</label><input id="exception-start-date" type="date" required value={exceptionForm.start_date} onChange={event => setExceptionForm({ ...exceptionForm, start_date: event.target.value })} /></div>
                 <div className="form-group"><label htmlFor="exception-end-date">End date</label><input id="exception-end-date" type="date" min={exceptionForm.start_date} value={exceptionForm.end_date} onChange={event => setExceptionForm({ ...exceptionForm, end_date: event.target.value })} /></div>
                 <label><input type="checkbox" checked={exceptionForm.all_day} onChange={event => setExceptionForm({ ...exceptionForm, all_day: event.target.checked })} /> All day</label>

@@ -57,7 +57,7 @@ export default function AdminLayout() {
         <div className="app-layout">
             <aside className="sidebar" style={{ backgroundColor: '#0f172a' }}>
                 <div className="sidebar-brand">
-                    <h2>CCARS Admin</h2>
+                    <h2>CCARS Staff</h2>
                 </div>
                 <nav className="sidebar-nav">
                     <NavLink to="/admin/dashboard" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
@@ -116,7 +116,7 @@ export default function AdminLayout() {
             </main>
             {profileOpen && <div role="presentation" onClick={() => setProfileOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', display: 'grid', placeItems: 'center', zIndex: 1500, padding: 16 }}>
                 <section role="dialog" aria-modal="true" aria-labelledby="admin-profile-title" onClick={event => event.stopPropagation()} style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 540, padding: 24, maxHeight: '90vh', overflow: 'auto' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2 id="admin-profile-title">My Admin Profile</h2><button type="button" onClick={() => setProfileOpen(false)}>Close</button></div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2 id="admin-profile-title">My Staff Profile</h2><button type="button" onClick={() => setProfileOpen(false)}>Close</button></div>
                     {profileError && <p role="alert" style={{ color: '#b91c1c' }}>{profileError}</p>}
                     {profileMessage && <p role="status" style={{ color: '#166534' }}>{profileMessage}</p>}
                     {profile ? <><p>Status: {profile.is_active ? 'Active' : 'Inactive'} · Registered {profile.created_at ? new Date(profile.created_at).toLocaleDateString() : 'Unavailable'}</p>

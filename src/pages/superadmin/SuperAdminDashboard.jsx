@@ -1,6 +1,7 @@
 import { apiFetch } from '../../services/api';
 import { useEffect, useState, useContext, useCallback } from 'react';
 import { AuthContext } from '../../context/AuthContext';
+import { Link } from 'react-router-dom';
 import {
     Users,
     Shield,
@@ -59,7 +60,7 @@ export default function SuperAdminDashboard() {
 
     // Create Admin Modal
     const [showCreateAdminModal, setShowCreateAdminModal] = useState(false);
-    const [accountCreationRole, setAccountCreationRole] = useState('admin');
+    const [accountCreationRole, setAccountCreationRole] = useState('staff');
     const [adminForm, setAdminForm] = useState({
         first_name: '',
         last_name: '',
@@ -177,7 +178,7 @@ export default function SuperAdminDashboard() {
     const loadAccount = async (account, edit = false) => {
         setAccountError('');
         try {
-            const section = account.role === 'student' ? 'students' : account.role === 'super_admin' ? 'super-admins' : 'admins';
+            const section = account.role === 'student' ? 'students' : account.role === 'super_admin' ? 'super-admins' : 'staff';
             const response = await apiFetch(`/api/super-admin/${section}/${account.id}`, {
                 headers: { Authorization: `Bearer ${token}` }
             });
@@ -198,7 +199,7 @@ export default function SuperAdminDashboard() {
         setSavingAccount(true);
         setAccountError('');
         try {
-            const section = editingAccount.role === 'student' ? 'students' : editingAccount.role === 'super_admin' ? 'super-admins' : 'admins';
+            const section = editingAccount.role === 'student' ? 'students' : editingAccount.role === 'super_admin' ? 'super-admins' : 'staff';
             const response = await apiFetch(`/api/super-admin/${section}/${editingAccount.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -254,6 +255,32 @@ export default function SuperAdminDashboard() {
         }
     };
 
+    const handleRoleChange = async (targetUser, role) => {
+        if (role === targetUser.role) return;
+        const studentNumber = role === 'student' && !targetUser.student_number
+            ? window.prompt('Enter the student number for this account:')
+            : undefined;
+        if (role === 'student' && !studentNumber?.trim()) return;
+        if (!window.confirm(`Change ${targetUser.first_name} ${targetUser.last_name}'s role to ${role.replace('_', ' ')}?`)) return;
+        setUpdatingUserId(targetUser.id);
+        setAccountError('');
+        try {
+            const response = await apiFetch(`/api/super-admin/users/${targetUser.id}/role`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ role, ...(studentNumber ? { student_number: studentNumber.trim() } : {}) })
+            });
+            const data = await readApiJson(response);
+            if (!response.ok) throw new Error(data.error || 'Could not update account role');
+            setSuccessMsg(`Account role changed to ${role.replace('_', ' ')}.`);
+            await refreshDashboard();
+        } catch (err) {
+            setAccountError(err.message || 'Could not update account role');
+        } finally {
+            setUpdatingUserId(null);
+        }
+    };
+
     const handleCreateAdmin = async (e) => {
         e.preventDefault();
         if (adminForm.password !== adminForm.password_confirmation) {
@@ -265,7 +292,7 @@ export default function SuperAdminDashboard() {
         setSuccessMsg('');
 
         try {
-            const res = await apiFetch(`/api/super-admin/${accountCreationRole === 'super_admin' ? 'super-admins' : 'admins'}`, {
+            const res = await apiFetch(`/api/super-admin/${accountCreationRole === 'super_admin' ? 'super-admins' : 'staff'}`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -277,7 +304,7 @@ export default function SuperAdminDashboard() {
             const data = await readApiJson(res);
             if (!res.ok) throw new Error(data.error || 'Failed to create staff account');
 
-            setSuccessMsg(`${accountCreationRole === 'super_admin' ? 'Super Admin' : 'Clinic Staff'} account created for ${adminForm.first_name} ${adminForm.last_name}!`);
+            setSuccessMsg(`${accountCreationRole === 'super_admin' ? 'Super Admin' : 'Staff'} account created for ${adminForm.first_name} ${adminForm.last_name}!`);
             setShowCreateAdminModal(false);
             setAdminForm({
                 first_name: '',
@@ -291,7 +318,7 @@ export default function SuperAdminDashboard() {
             await refreshDashboard();
             setTimeout(() => setSuccessMsg(''), 4000);
         } catch (err) {
-            setError(err.message || 'Failed to create admin');
+            setError(err.message || 'Failed to create account');
         } finally {
             setSubmittingAdmin(false);
         }
@@ -322,6 +349,8 @@ export default function SuperAdminDashboard() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                    <Link to="/super-admin/clinic-settings" style={{ color: '#fff', textDecoration: 'none', border: '1px solid #475569', borderRadius: 6, padding: '8px 12px', fontSize: '0.85rem' }}>Clinic settings</Link>
+                    <Link to="/super-admin/appointment-types" style={{ color: '#fff', textDecoration: 'none', border: '1px solid #475569', borderRadius: 6, padding: '8px 12px', fontSize: '0.85rem' }}>Appointment types</Link>
                     <div style={{ textAlign: 'right', fontSize: '0.85rem' }}>
                         <div style={{ fontWeight: '600' }}>{user?.name || 'Super Administrator'}</div>
                         <div style={{ color: '#10b981' }}>Authorized Super Admin</div>
@@ -358,7 +387,7 @@ export default function SuperAdminDashboard() {
             <main id="dashboard" style={{ minWidth: 0, padding: '32px 24px' }}>
                 <div style={{ marginBottom: 20 }}>
                     <h1 style={{ margin: 0, color: '#0f172a', fontSize: '1.5rem' }}>Account management</h1>
-                    <p style={{ margin: '6px 0 0', color: '#64748b' }}>Welcome, {user?.name || 'Super Administrator'}. Manage student and clinic staff accounts.</p>
+                    <p style={{ margin: '6px 0 0', color: '#64748b' }}>Welcome, {user?.name || 'Super Administrator'}. Manage student, Staff, and Super Admin accounts.</p>
                 </div>
                 {/* Status messages */}
                 {successMsg && (
@@ -393,7 +422,7 @@ export default function SuperAdminDashboard() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginBottom: 28 }}>
                     {[
                         ['Students', stats?.accounts?.students?.total],
-                        ['Clinic staff', stats?.accounts?.admins?.total],
+                        ['Clinic staff', stats?.accounts?.staff?.total ?? stats?.accounts?.admins?.total],
                         ['Super Admins', stats?.accounts?.superAdmins?.total],
                         ['Total accounts', stats?.accounts?.total],
                         ['Active accounts', stats?.accounts?.active],
@@ -410,12 +439,12 @@ export default function SuperAdminDashboard() {
                         <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <div className="panel-title">
                                 <Users size={20} className="text-blue" />
-                                <h3>{managementTab === 'students' ? 'Student Management' : managementTab === 'admins' ? 'Admin / Clinic Staff Management' : 'Super Admin Management'}</h3>
+                                <h3>{managementTab === 'students' ? 'Student Management' : managementTab === 'staff' ? 'Staff Management' : 'Super Admin Management'}</h3>
                             </div>
                             <div style={{ display: 'flex', gap: '8px' }}>
-                                {managementTab === 'admins' && <button
+                                {managementTab === 'staff' && <button
                                     type="button"
-                                    onClick={() => { setAccountCreationRole('admin'); setShowCreateAdminModal(true); }}
+                                    onClick={() => { setAccountCreationRole('staff'); setShowCreateAdminModal(true); }}
                                     style={{
                                         display: 'flex',
                                         alignItems: 'center',
@@ -430,7 +459,7 @@ export default function SuperAdminDashboard() {
                                         fontSize: '0.85rem'
                                     }}
                                 >
-                                    <UserPlus size={16} /> Add Clinic Staff
+                                    <UserPlus size={16} /> Add Staff
                                 </button>}
                                 {managementTab === 'super-admins' && <button type="button" onClick={() => { setAccountCreationRole('super_admin'); setShowCreateAdminModal(true); }} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#10b981', color: '#fff', border: 0, padding: '7px 14px', borderRadius: 6, cursor: 'pointer', fontWeight: 600 }}><UserPlus size={16} /> Add Super Admin</button>}
                                 <button
@@ -455,11 +484,11 @@ export default function SuperAdminDashboard() {
                         </div>
 
                         <div style={{ padding: '12px 20px 0', display: 'flex', gap: 8 }}>
-                            {['students', 'admins', 'super-admins'].map(tab => (
+                            {['students', 'staff', 'super-admins'].map(tab => (
                                 <button key={tab} type="button" onClick={() => { setManagementTab(tab); setSearchQuery(''); setStatusFilter('all'); }}
                                     aria-pressed={managementTab === tab}
                                     style={{ padding: '7px 12px', borderRadius: 6, border: '1px solid #cbd5e1', cursor: 'pointer', background: managementTab === tab ? '#dbeafe' : '#fff', color: '#1e3a8a', fontWeight: 600 }}>
-                                    {tab === 'students' ? 'Students' : tab === 'admins' ? 'Admins / Clinic Staff' : 'Super Admins'}
+                                    {tab === 'students' ? 'Students' : tab === 'staff' ? 'Staff' : 'Super Admins'}
                                 </button>
                             ))}
                         </div>
@@ -489,7 +518,7 @@ export default function SuperAdminDashboard() {
                                     type="text"
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
-                                    placeholder={managementTab === 'students' ? 'Search by name, email, or student number...' : managementTab === 'admins' ? 'Search by name, email, or position...' : 'Search by name or email...'}
+                                    placeholder={managementTab === 'students' ? 'Search by name, email, or student number...' : managementTab === 'staff' ? 'Search by name, email, or position...' : 'Search by name or email...'}
                                     style={{
                                         border: 'none',
                                         background: 'transparent',
@@ -504,7 +533,7 @@ export default function SuperAdminDashboard() {
                             {managementTab === 'students' ? <>
                                 <input aria-label="Filter by course" placeholder="Course" value={courseFilter} onChange={e => setCourseFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', width: 120 }} />
                                 <input aria-label="Filter by year level" placeholder="Year level" value={yearFilter} onChange={e => setYearFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', width: 120 }} />
-                            </> : managementTab === 'admins' ? <input aria-label="Filter by position" placeholder="Position" value={positionFilter} onChange={e => setPositionFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', width: 150 }} /> : null}
+                            </> : managementTab === 'staff' ? <input aria-label="Filter by position" placeholder="Position" value={positionFilter} onChange={e => setPositionFilter(e.target.value)} style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', width: 150 }} /> : null}
 
                             <select
                                 value={statusFilter}
@@ -533,7 +562,7 @@ export default function SuperAdminDashboard() {
                                     <tr>
                                         <th>ID</th>
                                         <th>User</th>
-                                        <th>{managementTab === 'students' ? 'Student / Academic' : managementTab === 'admins' ? 'Position' : 'Account'}</th>
+                                        <th>{managementTab === 'students' ? 'Student / Academic' : managementTab === 'staff' ? 'Position' : 'Account'}</th>
                                         {managementTab === 'super-admins' && <th>Creator</th>}
                                         <th>Contact / Email</th>
                                         <th>Status</th>
@@ -568,11 +597,11 @@ export default function SuperAdminDashboard() {
                                                         borderRadius: '4px',
                                                         fontSize: '0.75rem',
                                                         fontWeight: '600',
-                                                        backgroundColor: u.role === 'admin' ? '#e0e7ff' : u.role === 'super_admin' ? '#ede9fe' : '#f1f5f9',
-                                                        color: u.role === 'admin' ? '#3730a3' : u.role === 'super_admin' ? '#6d28d9' : '#334155',
+                                                backgroundColor: u.role === 'staff' ? '#e0e7ff' : u.role === 'super_admin' ? '#ede9fe' : '#f1f5f9',
+                                                color: u.role === 'staff' ? '#3730a3' : u.role === 'super_admin' ? '#6d28d9' : '#334155',
                                                         textTransform: 'uppercase'
                                                     }}>
-                                                        {managementTab === 'admins' ? (u.position || 'Clinic Staff') : managementTab === 'super-admins' ? 'Super Admin' : 'Student'}
+                                    {managementTab === 'staff' ? (u.position || 'Staff') : managementTab === 'super-admins' ? 'Super Admin' : 'Student'}
                                                     </span>
                                                     {managementTab === 'students' && u.student_number && (
                                                         <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
@@ -598,6 +627,17 @@ export default function SuperAdminDashboard() {
                                                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                                     <button type="button" onClick={() => loadAccount(u)} className="link-btn">View</button>
                                                     <button type="button" onClick={() => loadAccount(u, true)} className="link-btn">Edit</button>
+                                                    <select
+                                                        aria-label={`Change role for ${u.first_name} ${u.last_name}`}
+                                                        value={u.role}
+                                                        onChange={event => handleRoleChange(u, event.target.value)}
+                                                        disabled={updatingUserId === u.id || u.id === (user?.userId ?? user?.id)}
+                                                        style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid #cbd5e1' }}
+                                                    >
+                                                        <option value="student">Student</option>
+                                                        <option value="staff">Staff</option>
+                                                        <option value="super_admin">Super Admin</option>
+                                                    </select>
                                                     <button
                                                         type="button"
                                                         onClick={() => handleToggleStatus(u)}
@@ -699,7 +739,7 @@ export default function SuperAdminDashboard() {
                             borderBottom: '1px solid #e2e8f0',
                             paddingBottom: '12px'
                         }}>
-                            <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#0f172a' }}>Create {accountCreationRole === 'super_admin' ? 'Super Admin' : 'Clinic Staff'} Account</h3>
+                            <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#0f172a' }}>Create {accountCreationRole === 'super_admin' ? 'Super Admin' : 'Staff'} Account</h3>
                             <button
                                 type="button"
                                 onClick={() => setShowCreateAdminModal(false)}
@@ -765,7 +805,7 @@ export default function SuperAdminDashboard() {
 
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                                 <div>
-                                    {accountCreationRole === 'admin' && <><label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', marginBottom: '4px' }}>Position / Title</label>
+                                    {accountCreationRole === 'staff' && <><label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '600', marginBottom: '4px' }}>Position / Title</label>
                                     <select
                                         value={adminForm.position}
                                         onChange={e => setAdminForm({ ...adminForm, position: e.target.value })}
@@ -837,7 +877,7 @@ export default function SuperAdminDashboard() {
                         <dl style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 20px' }}>
                             {[
                                 ['Name', selectedAccount.name], ['ID', selectedAccount.id],
-                                ...(selectedAccount.role === 'student' ? [['Student number', selectedAccount.student_number], ['Course', selectedAccount.course], ['Year level', selectedAccount.year_level], ['Section', selectedAccount.section]] : [...(selectedAccount.role === 'admin' ? [['Position', selectedAccount.position]] : []), ['Created by', selectedAccount.creator_name || 'Unavailable']]),
+                                ...(selectedAccount.role === 'student' ? [['Student number', selectedAccount.student_number], ['Course', selectedAccount.course], ['Year level', selectedAccount.year_level], ['Section', selectedAccount.section]] : [...(selectedAccount.role === 'staff' ? [['Position', selectedAccount.position]] : []), ['Created by', selectedAccount.creator_name || 'Unavailable']]),
                                 ['Email', selectedAccount.email], ['Contact', selectedAccount.contact_number || 'Unavailable'],
                                 ['Status', selectedAccount.is_active ? 'Active' : 'Inactive'], ['Registered', selectedAccount.created_at ? formatTimestamp(selectedAccount.created_at) : 'Unavailable'],
                                 ['Last updated', selectedAccount.updated_at ? formatTimestamp(selectedAccount.updated_at) : 'Unavailable']
@@ -850,11 +890,11 @@ export default function SuperAdminDashboard() {
             {editingAccount && (
                 <div role="presentation" onClick={() => setEditingAccount(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'grid', placeItems: 'center', zIndex: 1000, padding: 16 }}>
                     <form onSubmit={handleSaveAccount} role="dialog" aria-modal="true" aria-labelledby="edit-account-title" onClick={event => event.stopPropagation()} style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 560, padding: 24, maxHeight: '90vh', overflow: 'auto', display: 'grid', gap: 12 }}>
-                        <h3 id="edit-account-title">Edit {editingAccount.role === 'student' ? 'Student' : editingAccount.role === 'super_admin' ? 'Super Admin' : 'Clinic Staff'} Information</h3>
+                        <h3 id="edit-account-title">Edit {editingAccount.role === 'student' ? 'Student' : editingAccount.role === 'super_admin' ? 'Super Admin' : 'Staff'} Information</h3>
                         {accountError && <div role="alert" style={{ color: '#b91c1c' }}>{accountError}</div>}
                         {(editingAccount.role === 'student'
                             ? [['first_name', 'First name'], ['last_name', 'Last name'], ['email', 'Email'], ['student_number', 'Student number'], ['course', 'Course'], ['year_level', 'Year level'], ['section', 'Section'], ['contact_number', 'Contact number']]
-                            : [['first_name', 'First name'], ['last_name', 'Last name'], ['email', 'Email'], ...(editingAccount.role === 'admin' ? [['position', 'Position']] : []), ['contact_number', 'Contact number']]
+                            : [['first_name', 'First name'], ['last_name', 'Last name'], ['email', 'Email'], ...(editingAccount.role === 'staff' ? [['position', 'Position']] : []), ['contact_number', 'Contact number']]
                         ).map(([key, label]) => <label key={key} style={{ display: 'grid', gap: 4, fontSize: 13, fontWeight: 600 }}>{label}
                             {key === 'position' ? <select value={accountForm.position ?? ''} onChange={event => setAccountForm({ ...accountForm, position: event.target.value })} style={{ padding: 9, border: '1px solid #cbd5e1', borderRadius: 6 }}>
                                 {['Clinic Nurse', 'Clinic Physician', 'Dentist', 'Health Services Administrator', ...(accountForm.position && !['Clinic Nurse', 'Clinic Physician', 'Dentist', 'Health Services Administrator'].includes(accountForm.position) ? [accountForm.position] : [])].map(position => <option key={position} value={position}>{position}</option>)}
