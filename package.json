@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "test": "node --test tests/auth_middleware_test.js tests/api_fetch_test.js tests/central_users_test.js",
+    "test": "node --test tests/**/*.test.js",
     "preview": "vite preview",
     "server": "node backend/server.js"
   },
