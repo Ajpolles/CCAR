@@ -1,6 +1,6 @@
 export const getStaffAppointments = async (queryable) => {
     const { rows } = await queryable.query(
-        `SELECT a.id, a.reference_number,
+        `SELECT a.id, a.reference_number, a.schedule_id, a.appointment_type_id,
                 a.user_id,
                 a.appointment_date, a.appointment_time,
                 a.reason,
@@ -18,6 +18,7 @@ export const getStaffAppointments = async (queryable) => {
                 s.contact_number,
                 TRUE AS can_view_sensitive_details,
                 staff.first_name AS admin_first_name, staff.last_name AS admin_last_name,
+                t.name AS appointment_type_name,
                 EXISTS (
                     SELECT 1 FROM patient_records pr WHERE pr.appointment_id=a.id
                 ) AS has_medical_record
@@ -25,6 +26,7 @@ export const getStaffAppointments = async (queryable) => {
          JOIN users s ON s.user_id=a.user_id
          LEFT JOIN staff_schedules ss ON ss.id=a.schedule_id
          LEFT JOIN users staff ON staff.user_id=ss.user_id
+         LEFT JOIN appointment_types t ON t.id=a.appointment_type_id
          LEFT JOIN appointment_attendance attendance ON attendance.appointment_id=a.id
          ORDER BY a.appointment_date DESC, a.appointment_time DESC, a.id DESC`,
     );

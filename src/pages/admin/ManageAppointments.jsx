@@ -13,6 +13,7 @@ import {
     Stethoscope,
     X,
     CheckCircle,
+    Plus,
 } from 'lucide-react';
 import './AdminDashboard.css';
 
@@ -75,9 +76,21 @@ export default function ManageAppointments() {
     const [consultAppt, setConsultAppt] = useState(null);
     const [rescheduleAppt, setRescheduleAppt] = useState(null);
     const [cancelAppt, setCancelAppt] = useState(null);
+    const [cancelReason, setCancelReason] = useState('');
     const [rejectAppt, setRejectAppt] = useState(null);
     const [rejectRequest, setRejectRequest] = useState(null);
     const [rejectionReason, setRejectionReason] = useState('');
+    const [createApptOpen, setCreateApptOpen] = useState(false);
+    const [createApptSaving, setCreateApptSaving] = useState(false);
+    const [students, setStudents] = useState([]);
+    const [configuredAppointmentTypes, setConfiguredAppointmentTypes] = useState([]);
+    const [staffSchedules, setStaffSchedules] = useState([]);
+    const [consentPolicy, setConsentPolicy] = useState(null);
+    const [newAppointment, setNewAppointment] = useState({
+        user_id: '', appointment_type_id: '', schedule_id: '', date: '', time: '', reason: '',
+        additional_information: {}, acknowledged: false, signature_name: ''
+    });
+    const [rescheduleOptionsLoading, setRescheduleOptionsLoading] = useState(false);
     const token = user?.token;
 
     // Form States
@@ -85,7 +98,10 @@ export default function ManageAppointments() {
 
     const [rescheduleForm, setRescheduleForm] = useState({
         appointment_date: '',
-        appointment_time: ''
+        appointment_time: '',
+        appointment_type_id: '',
+        schedule_id: '',
+        additional_information: {}
     });
 
     const fetchAppointments = useCallback(async () => {
@@ -168,6 +184,91 @@ export default function ManageAppointments() {
             return false;
         } finally {
             setUpdatingId(null);
+        }
+    };
+
+    const openCreateAppointment = async () => {
+        setError('');
+        try {
+            const headers = { Authorization: `Bearer ${token}` };
+            const [studentResponse, typeResponse, scheduleResponse, consentResponse] = await Promise.all([
+                apiFetch('/api/admin/students', { headers }),
+                apiFetch('/api/admin/appointment-types', { headers }),
+                apiFetch('/api/admin/schedules', { headers }),
+                apiFetch('/api/admin/appointment-consent', { headers })
+            ]);
+            const [studentData, typeData, scheduleData, consentData] = await Promise.all([
+                studentResponse.json(), typeResponse.json(), scheduleResponse.json(), consentResponse.json()
+            ]);
+            const failed = [studentResponse, typeResponse, scheduleResponse, consentResponse].find(response => !response.ok);
+            if (failed) throw new Error([studentData, typeData, scheduleData, consentData][[studentResponse, typeResponse, scheduleResponse, consentResponse].indexOf(failed)]?.error || 'Unable to load appointment options.');
+            setStudents(Array.isArray(studentData) ? studentData : []);
+            setConfiguredAppointmentTypes((Array.isArray(typeData) ? typeData : []).filter(type => type.is_active));
+            setStaffSchedules(Array.isArray(scheduleData) ? scheduleData.filter(schedule => schedule.is_available) : []);
+            setConsentPolicy(consentData);
+            setNewAppointment({ user_id: '', appointment_type_id: '', schedule_id: '', date: '', time: '', reason: '', additional_information: {}, acknowledged: false, signature_name: '' });
+            setCreateApptOpen(true);
+        } catch (err) {
+            setError(err.message || 'Unable to load appointment options.');
+        }
+    };
+
+    const openReschedule = async appointment => {
+        setError('');
+        setRescheduleOptionsLoading(true);
+        try {
+            const headers = { Authorization: `Bearer ${token}` };
+            const [scheduleResponse, typeResponse] = await Promise.all([
+                apiFetch('/api/admin/schedules', { headers }),
+                apiFetch('/api/admin/appointment-types', { headers })
+            ]);
+            const [scheduleData, typeData] = await Promise.all([scheduleResponse.json(), typeResponse.json()]);
+            if (!scheduleResponse.ok) throw new Error(scheduleData.error || 'Unable to load staff schedules.');
+            if (!typeResponse.ok) throw new Error(typeData.error || 'Unable to load appointment types.');
+            setStaffSchedules(Array.isArray(scheduleData) ? scheduleData.filter(schedule => schedule.is_available) : []);
+            setConfiguredAppointmentTypes((Array.isArray(typeData) ? typeData : []).filter(type => type.is_active));
+            setRescheduleAppt(appointment);
+            setRescheduleForm({
+                appointment_date: String(appointment.appointment_date || '').slice(0, 10),
+                appointment_time: String(appointment.appointment_time || '').slice(0, 5),
+                appointment_type_id: appointment.appointment_type_id ? String(appointment.appointment_type_id) : '',
+                schedule_id: appointment.schedule_id ? String(appointment.schedule_id) : '',
+                additional_information: appointment.additional_information || {}
+            });
+        } catch (err) {
+            setError(err.message || 'Unable to load rescheduling options.');
+        } finally {
+            setRescheduleOptionsLoading(false);
+        }
+    };
+
+    const handleCreateAppointment = async event => {
+        event.preventDefault();
+        setError('');
+        setSuccessMsg('');
+        setCreateApptSaving(true);
+        try {
+            const response = await apiFetch('/api/admin/appointments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({
+                    user_id: Number(newAppointment.user_id), date: newAppointment.date, time: newAppointment.time,
+                    reason: newAppointment.reason, schedule_id: Number(newAppointment.schedule_id),
+                    appointment_type_id: Number(newAppointment.appointment_type_id),
+                    additional_information: newAppointment.additional_information,
+                    consent: { version: consentPolicy.version, acknowledged: newAppointment.acknowledged,
+                        signature_name: newAppointment.signature_name }
+                })
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Unable to create appointment.');
+            setSuccessMsg(data.message || 'Appointment created for the student.');
+            setCreateApptOpen(false);
+            await fetchAppointments();
+        } catch (err) {
+            setError(err.message || 'Unable to create appointment.');
+        } finally {
+            setCreateApptSaving(false);
         }
     };
 
@@ -340,8 +441,11 @@ export default function ManageAppointments() {
 
     const handleCancelSubmit = async () => {
         if (!cancelAppt) return;
-        await updateStatus(cancelAppt.id, 'cancelled');
-        setCancelAppt(null);
+        const cancelled = await updateStatus(cancelAppt.id, 'cancelled', cancelReason.trim());
+        if (cancelled) {
+            setCancelAppt(null);
+            setCancelReason('');
+        }
     };
 
     const filteredAppointments = appointments.filter(appt => {
@@ -366,6 +470,14 @@ export default function ManageAppointments() {
         return matchesSearch && matchesStatus && matchesDate && matchesType && matchesRecord;
     });
     const appointmentTypes = [...new Set(appointments.map(appt => appt.appointment_type_name || 'Legacy appointment'))].sort();
+    const selectedNewType = configuredAppointmentTypes.find(type => String(type.id) === newAppointment.appointment_type_id);
+    const selectedRescheduleType = configuredAppointmentTypes.find(type => String(type.id) === rescheduleForm.appointment_type_id);
+    const createScheduleOptions = staffSchedules.filter(schedule => schedule.available_date === newAppointment.date
+        && (!newAppointment.time || (newAppointment.time >= String(schedule.start_time).slice(0, 5)
+            && newAppointment.time < String(schedule.end_time).slice(0, 5))));
+    const rescheduleScheduleOptions = staffSchedules.filter(schedule => schedule.available_date === rescheduleForm.appointment_date
+        && (!rescheduleForm.appointment_time || (rescheduleForm.appointment_time >= String(schedule.start_time).slice(0, 5)
+            && rescheduleForm.appointment_time < String(schedule.end_time).slice(0, 5))));
 
     const totalCount = appointments.length;
     const pendingCount = appointments.filter(a => a.status?.toLowerCase() === 'pending').length;
@@ -393,6 +505,9 @@ export default function ManageAppointments() {
                     <h1>Manage Appointments</h1>
                     <p>Review bookings, confirm schedules, and conduct student consultations.</p>
                 </div>
+                <button type="button" className="action-view-btn" onClick={openCreateAppointment}>
+                    <Plus size={15} /> Create Appointment
+                </button>
             </div>
 
             {successMsg && (
@@ -584,13 +699,8 @@ export default function ManageAppointments() {
                                                                 type="button"
                                                                 className="action-view-btn"
                                                                 style={{ background: '#f59e0b', color: 'white', borderColor: '#f59e0b' }}
-                                                                onClick={() => {
-                                                                    setRescheduleAppt(appt);
-                                                                    setRescheduleForm({
-                                                                        appointment_date: String(appt.appointment_date || '').slice(0, 10),
-                                                                        appointment_time: appt.appointment_time || ''
-                                                                    });
-                                                                }}
+                                                                onClick={() => openReschedule(appt)}
+                                                                disabled={rescheduleOptionsLoading}
                                                             >
                                                                 Reschedule
                                                             </button>
@@ -607,7 +717,7 @@ export default function ManageAppointments() {
                                                                 type="button"
                                                                 className="action-view-btn"
                                                                 style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444' }}
-                                                                onClick={() => setCancelAppt(appt)}
+                                                                onClick={() => { setCancelAppt(appt); setCancelReason(''); }}
                                                             >
                                                                 Cancel
                                                             </button>
@@ -628,13 +738,8 @@ export default function ManageAppointments() {
                                                                 type="button"
                                                                 className="action-view-btn"
                                                                 style={{ background: '#f59e0b', color: 'white', borderColor: '#f59e0b' }}
-                                                                onClick={() => {
-                                                                    setRescheduleAppt(appt);
-                                                                    setRescheduleForm({
-                                                                        appointment_date: String(appt.appointment_date || '').slice(0, 10),
-                                                                        appointment_time: appt.appointment_time || ''
-                                                                    });
-                                                                }}
+                                                                onClick={() => openReschedule(appt)}
+                                                                disabled={rescheduleOptionsLoading}
                                                             >
                                                                 Reschedule
                                                             </button>
@@ -651,7 +756,7 @@ export default function ManageAppointments() {
                                                                 type="button"
                                                                 className="action-view-btn"
                                                                 style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444' }}
-                                                                onClick={() => setCancelAppt(appt)}
+                                                                onClick={() => { setCancelAppt(appt); setCancelReason(''); }}
                                                             >
                                                                 Cancel
                                                             </button></>}
@@ -889,6 +994,55 @@ export default function ManageAppointments() {
                 </div>
             )}
 
+            {createApptOpen && consentPolicy && (
+                <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1200, padding: '16px' }}>
+                    <div role="dialog" aria-modal="true" aria-labelledby="create-appointment-title" style={{ background: '#fff', borderRadius: '12px', width: '100%', maxWidth: '640px', maxHeight: '90vh', overflowY: 'auto', padding: '24px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)' }}>
+                        <h3 id="create-appointment-title" style={{ margin: '0 0 16px', fontSize: '1.15rem' }}>Create Appointment</h3>
+                        <p style={{ margin: '0 0 16px', color: '#64748b', fontSize: '0.88rem' }}>Complete this with the student. The student must review and acknowledge the clinic requirements and type their signature when required.</p>
+                        <form onSubmit={handleCreateAppointment} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <label>Student *
+                                <select required value={newAppointment.user_id} onChange={event => setNewAppointment({ ...newAppointment, user_id: event.target.value })} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }}>
+                                    <option value="">Select student</option>
+                                    {students.map(student => <option key={student.id} value={student.id}>{student.full_name} ({student.school_id || 'No student number'})</option>)}
+                                </select>
+                            </label>
+                            <label>Appointment type *
+                                <select required value={newAppointment.appointment_type_id} onChange={event => setNewAppointment({ ...newAppointment, appointment_type_id: event.target.value, schedule_id: '', additional_information: {} })} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }}>
+                                    <option value="">Select appointment type</option>
+                                    {configuredAppointmentTypes.map(type => <option key={type.id} value={type.id}>{type.name} ({type.duration_minutes} min)</option>)}
+                                </select>
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                                <label>Date *<input type="date" required min={new Date().toISOString().slice(0, 10)} value={newAppointment.date} onChange={event => setNewAppointment({ ...newAppointment, date: event.target.value, schedule_id: '' })} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }} /></label>
+                                <label>Time *<input type="time" required value={newAppointment.time} onChange={event => setNewAppointment({ ...newAppointment, time: event.target.value, schedule_id: '' })} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }} /></label>
+                            </div>
+                            <label>Assigned staff schedule *
+                                <select required value={newAppointment.schedule_id} onChange={event => setNewAppointment({ ...newAppointment, schedule_id: event.target.value })} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }}>
+                                    <option value="">Select available staff</option>
+                                    {createScheduleOptions.map(schedule => <option key={schedule.id} value={schedule.id}>{[schedule.admin_first_name, schedule.admin_last_name].filter(Boolean).join(' ')} · {schedule.start_time.slice(0, 5)}–{schedule.end_time.slice(0, 5)}</option>)}
+                                </select>
+                            </label>
+                            {selectedNewType?.required_information?.map(field => <label key={field}>{field} *<input required maxLength={1000} value={newAppointment.additional_information[field] || ''} onChange={event => setNewAppointment({ ...newAppointment, additional_information: { ...newAppointment.additional_information, [field]: event.target.value } })} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }} /></label>)}
+                            <label>Consultation reason *<textarea required maxLength={1000} value={newAppointment.reason} onChange={event => setNewAppointment({ ...newAppointment, reason: event.target.value })} rows={3} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }} /></label>
+                            <section style={{ border: '1px solid #cbd5e1', borderRadius: '8px', padding: '12px' }}>
+                                <h4 style={{ margin: '0 0 8px' }}>Clinic disclaimer · Version {consentPolicy.version}</h4>
+                                <p style={{ whiteSpace: 'pre-wrap', margin: '0 0 10px', fontSize: '0.88rem' }}>{consentPolicy.disclaimer_text}</p>
+                                <strong>Documents to prepare</strong>
+                                {Array.isArray(consentPolicy.required_documents) && consentPolicy.required_documents.length > 0
+                                    ? <ul style={{ margin: '6px 0 12px' }}>{consentPolicy.required_documents.map((document, index) => <li key={`${document}-${index}`}>{document}</li>)}</ul>
+                                    : <p style={{ margin: '6px 0 12px', color: '#64748b' }}>No additional documents are listed.</p>}
+                                <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}><input type="checkbox" required checked={newAppointment.acknowledged} onChange={event => setNewAppointment({ ...newAppointment, acknowledged: event.target.checked })} /><span>The student has reviewed and acknowledged this disclaimer and document list.</span></label>
+                                {consentPolicy.require_signature && <label style={{ display: 'block', marginTop: '10px' }}>Student typed signature *<input required maxLength={160} value={newAppointment.signature_name} onChange={event => setNewAppointment({ ...newAppointment, signature_name: event.target.value })} style={{ display: 'block', width: '100%', padding: '9px', marginTop: '4px' }} /><small>Enter the student's full name as shown in their account.</small></label>}
+                            </section>
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                                <button type="button" className="action-view-btn" onClick={() => setCreateApptOpen(false)}>Cancel</button>
+                                <button type="submit" className="action-view-btn" disabled={createApptSaving || !newAppointment.acknowledged}>{createApptSaving ? 'Creating...' : 'Create Appointment'}</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             {/* --- Consult Student Modal --- */}
             {consultAppt && (
                 <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1200, padding: '16px' }}>
@@ -1015,13 +1169,25 @@ export default function ManageAppointments() {
                         </div>
 
                         <form onSubmit={handleRescheduleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            <label style={{ display: 'block', fontWeight: '600', fontSize: '0.85rem' }}>Appointment Type
+                                <select required={!rescheduleAppt.appointment_type_id} value={rescheduleForm.appointment_type_id} onChange={event => setRescheduleForm({ ...rescheduleForm, appointment_type_id: event.target.value, schedule_id: '' })} style={{ display: 'block', width: '100%', padding: '8px', marginTop: '4px', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
+                                    <option value="">{rescheduleAppt.appointment_type_id ? 'Keep current type' : 'Choose a type for this appointment'}</option>
+                                    {configuredAppointmentTypes.map(type => <option key={type.id} value={type.id}>{type.name} ({type.duration_minutes} min)</option>)}
+                                </select>
+                            </label>
+                            {selectedRescheduleType?.required_information?.map(field => <label key={field}>{field} *
+                                <input required maxLength={1000} value={rescheduleForm.additional_information?.[field] || ''}
+                                    onChange={event => setRescheduleForm({ ...rescheduleForm, additional_information: { ...rescheduleForm.additional_information, [field]: event.target.value } })}
+                                    style={{ display: 'block', width: '100%', padding: '8px', marginTop: '4px', border: '1px solid #cbd5e1', borderRadius: '8px' }} />
+                            </label>)}
                             <div>
                                 <label style={{ display: 'block', fontWeight: '600', fontSize: '0.85rem', marginBottom: '4px' }}>New Date *</label>
                                 <input
                                     type="date"
                                     required
+                                    min={new Date().toISOString().slice(0, 10)}
                                     value={rescheduleForm.appointment_date}
-                                    onChange={e => setRescheduleForm({ ...rescheduleForm, appointment_date: e.target.value })}
+                                    onChange={e => setRescheduleForm({ ...rescheduleForm, appointment_date: e.target.value, schedule_id: '' })}
                                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
                                 />
                             </div>
@@ -1032,14 +1198,21 @@ export default function ManageAppointments() {
                                     type="time"
                                     required
                                     value={rescheduleForm.appointment_time}
-                                    onChange={e => setRescheduleForm({ ...rescheduleForm, appointment_time: e.target.value })}
+                                    onChange={e => setRescheduleForm({ ...rescheduleForm, appointment_time: e.target.value, schedule_id: '' })}
                                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
                                 />
                             </div>
 
+                            <label style={{ display: 'block', fontWeight: '600', fontSize: '0.85rem' }}>Assigned Staff Schedule *
+                                <select required value={rescheduleForm.schedule_id} onChange={e => setRescheduleForm({ ...rescheduleForm, schedule_id: e.target.value })} style={{ display: 'block', width: '100%', padding: '8px', marginTop: '4px', border: '1px solid #cbd5e1', borderRadius: '8px' }}>
+                                    <option value="">Select staff schedule</option>
+                                    {rescheduleScheduleOptions.map(schedule => <option key={schedule.id} value={schedule.id}>{[schedule.admin_first_name, schedule.admin_last_name].filter(Boolean).join(' ')} · {schedule.start_time.slice(0, 5)}–{schedule.end_time.slice(0, 5)}</option>)}
+                                </select>
+                            </label>
+
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
                                 <button type="button" className="action-view-btn" style={{ background: '#94a3b8', color: 'white', borderColor: '#94a3b8', padding: '8px 16px' }} onClick={() => setRescheduleAppt(null)}>Cancel</button>
-                                <button type="submit" className="action-view-btn" style={{ background: '#f59e0b', color: 'white', borderColor: '#f59e0b', padding: '8px 16px' }} disabled={updatingId === rescheduleAppt.id}>
+                                <button type="submit" className="action-view-btn" style={{ background: '#f59e0b', color: 'white', borderColor: '#f59e0b', padding: '8px 16px' }} disabled={updatingId === rescheduleAppt.id || !rescheduleForm.schedule_id}>
                                     {updatingId === rescheduleAppt.id ? 'Saving...' : 'Save New Schedule'}
                                 </button>
                             </div>
@@ -1056,9 +1229,12 @@ export default function ManageAppointments() {
                         <p style={{ margin: '0 0 20px 0', color: '#4b5563', fontSize: '0.9rem' }}>
                             Are you sure you want to cancel the appointment for <strong>{cancelAppt.student_name}</strong> ({cancelAppt.school_id}) scheduled on {formatDate(cancelAppt.appointment_date)}? This action cannot be undone.
                         </p>
+                        <label style={{ display: 'block', fontWeight: '600', marginBottom: '16px' }}>Cancellation reason *
+                            <textarea required maxLength={1000} rows={3} value={cancelReason} onChange={event => setCancelReason(event.target.value)} style={{ display: 'block', width: '100%', marginTop: '6px', padding: '9px', border: '1px solid #cbd5e1', borderRadius: '8px' }} />
+                        </label>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                             <button type="button" className="action-view-btn" style={{ background: '#94a3b8', color: 'white', borderColor: '#94a3b8', padding: '8px 16px' }} onClick={() => setCancelAppt(null)}>Keep Appointment</button>
-                            <button type="button" className="action-view-btn" style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444', padding: '8px 16px' }} onClick={handleCancelSubmit} disabled={updatingId === cancelAppt.id}>
+                            <button type="button" className="action-view-btn" style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444', padding: '8px 16px' }} onClick={handleCancelSubmit} disabled={updatingId === cancelAppt.id || !cancelReason.trim()}>
                                 {updatingId === cancelAppt.id ? 'Cancelling...' : 'Yes, Cancel'}
                             </button>
                         </div>
