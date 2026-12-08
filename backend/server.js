@@ -3279,7 +3279,7 @@ app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['
 
 app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) {
-        return res.status(403).json({ error: 'Clinical record amendment permission is required' });
+        return res.status(400).json({ error: 'Record ID is invalid' });
     }
     const { values, reason } = req.body || {};
     const fields = ['diagnosis_notes', 'consultation_notes', 'chief_complaint', 'history_of_present_illness',
