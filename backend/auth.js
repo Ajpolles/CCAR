@@ -20,7 +20,7 @@ export const createAuthenticateToken = (pool, jwtSecret) => async (req, res, nex
 
     try {
         const { rows } = await pool.query(
-            `SELECT user_id, role, is_active, first_name, last_name, email,
+            `SELECT user_id, role, is_active, email_verified_at, first_name, last_name, email,
                     student_number, course, year_level, section,
                     position, contact_number
              FROM users WHERE user_id = $1`,
@@ -30,6 +30,9 @@ export const createAuthenticateToken = (pool, jwtSecret) => async (req, res, nex
 
         if (!account?.is_active) {
             return res.status(401).json({ error: 'Account is inactive or unavailable' });
+        }
+        if (!account.email_verified_at) {
+            return res.status(403).json({ error: 'Email verification is required' });
         }
 
         req.user = {

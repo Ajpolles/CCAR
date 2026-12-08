@@ -2,11 +2,20 @@ import express from 'express';
 import pg from 'pg';
 import dotenv from 'dotenv';
 import cors from 'cors';
-import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
+import { Buffer } from 'node:buffer';
 import { authorizeRole, createAuthenticateToken } from './auth.js';
+import { createAuthRouter, issueOrReuseOtp } from './authRoutes.js';
+import { sendVerificationEmail } from './otpMailer.js';
+import { auditClinicalRecordRead, getAdminAppointments } from './clinicalPrivacy.js';
+import { persistConsentAcknowledgment, validateConsentAcknowledgment } from './appointmentConsent.js';
+import { buildBookingNotification, buildStatusNotification } from './appointmentNotifications.js';
+import { isNotificationEmailEnabled, sendNotificationEmail } from './notificationMailer.js';
+import { createNotification as saveNotification } from './notifications.js';
+import { scheduleRestrictionError, validSchedulingRestrictions } from './schedulingRestrictions.js';
+import { insertPatientDocument, MAX_PATIENT_DOCUMENT_BYTES, validatePatientDocument } from './patientDocuments.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -75,11 +84,8 @@ const logActivity = async (
     }
 };
 
-const createNotification = (queryable, { userId, appointmentId = null, type, title, message, dedupeKey }) => queryable.query(
-    `INSERT INTO notifications (user_id, appointment_id, type, title, message, dedupe_key)
-     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (dedupe_key) DO NOTHING`,
-    [userId, appointmentId, type, title, message, dedupeKey]
-);
+const createNotification = (queryable, notification) => saveNotification(queryable, notification,
+    { emailEnabled: isNotificationEmailEnabled() });
 
 const notifyActiveAdmins = async (queryable, notification) => {
     const { rows } = await queryable.query("SELECT user_id FROM users WHERE role='admin' AND is_active=TRUE");
@@ -396,7 +402,7 @@ app.put('/api/admin/appointment-policy', authenticateToken, authorizeRole(['admi
     } finally { client.release(); }
 });
 
-app.get('/api/admin/clinical-permissions', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.get('/api/admin/clinical-permissions', authenticateToken, authorizeRole(['super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(
             `SELECT u.user_id, u.first_name, u.last_name, u.email, u.position,
@@ -414,7 +420,7 @@ app.get('/api/admin/clinical-permissions', authenticateToken, authorizeRole(['ad
     }
 });
 
-app.put('/api/admin/clinical-permissions/:userId', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+app.put('/api/admin/clinical-permissions/:userId', authenticateToken, authorizeRole(['super_admin']), async (req, res) => {
     const { can_view_records, can_document, can_finalize, reason } = req.body || {};
     if (!accountIdIsValid(req.params.userId) || [can_view_records, can_document, can_finalize].some(value => typeof value !== 'boolean')
         || (can_document && !can_view_records) || (can_finalize && !can_document)
@@ -583,6 +589,7 @@ app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin', 'sup
     const date = req.query.date;
     if (date && !isValidDateOnly(date)) return res.status(400).json({ error: 'Choose a valid date' });
     try {
+        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const { rows } = await pool.query(
             `SELECT a.id AS appointment_id, a.reference_number, a.appointment_date::text AS appointment_date,
                     a.appointment_time::text AS appointment_time, a.status AS appointment_status,
@@ -593,7 +600,9 @@ app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin', 'sup
              WHERE ($1::date IS NULL OR a.appointment_date=$1::date)
              ORDER BY a.appointment_date, a.appointment_time, a.id`, [date || null]
         );
-        res.json(rows);
+        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'appointment_attendance_list', subjectType: 'appointment', subjectIds: rows.map(row => row.appointment_id) });
+        res.json(rows.map(row => canViewDetails ? row : { ...row, reason: null }));
     } catch (error) {
         handleError(res, 'Fetching attendance queue', error);
     }
@@ -656,6 +665,7 @@ app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRo
 app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
+        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1', [Number(req.params.id)]);
         if (!appointment.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
         const { rows } = await pool.query(
@@ -664,7 +674,9 @@ app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, aut
              FROM appointment_attendance_history h LEFT JOIN users u ON u.user_id=h.actor_id
              WHERE h.appointment_id=$1 ORDER BY h.created_at, h.id`, [Number(req.params.id)]
         );
-        res.json(rows);
+        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'appointment_attendance_history', subjectType: 'appointment', subjectIds: [Number(req.params.id)] });
+        res.json(rows.map(row => canViewDetails ? row : { ...row, reason: null }));
     } catch (error) {
         handleError(res, 'Fetching attendance history', error);
     }
@@ -788,222 +800,7 @@ app.patch('/api/admin/waiting-queue/:entryId/status', authenticateToken, authori
     }
 });
 
-app.post('/api/auth/register', async (req, res) => {
-    const {
-        student_number,
-        first_name,
-        last_name,
-        email,
-        password,
-        course,
-        year_level,
-        section,
-        contact_number
-    } = req.body || {};
-
-    const studentNumber = student_number;
-
-    if (
-        !hasText(studentNumber) ||
-        !hasText(first_name) ||
-        !hasText(last_name) ||
-        !hasText(email) ||
-        typeof password !== 'string' ||
-        password.length < 8
-    ) {
-        return res.status(400).json({
-            error: 'Student number, first name, last name, email, and a password of at least 8 characters are required'
-        });
-    }
-
-    try {
-        const normalizedEmail = email.trim().toLowerCase();
-        const hashedPassword = await bcrypt.hash(password, 10);
-
-        const { rows } = await pool.query(
-            `INSERT INTO users
-                (
-                    student_number,
-                    first_name,
-                    last_name,
-                    email,
-                    password_hash,
-                    role,
-                    course,
-                    year_level,
-                    section,
-                    contact_number,
-                    is_active
-                )
-             VALUES ($1, $2, $3, $4, $5, 'student', $6, $7, $8, $9, TRUE)
-             RETURNING
-                user_id,
-                student_number,
-                first_name,
-                last_name,
-                email,
-                role,
-                course,
-                year_level,
-                section,
-                contact_number,
-                is_active,
-                created_at`,
-            [
-                studentNumber.toString().trim(),
-                first_name.trim(),
-                last_name.trim(),
-                normalizedEmail,
-                hashedPassword,
-                optionalText(course),
-                typeof year_level === 'string' || typeof year_level === 'number'
-                    ? String(year_level).trim() || null
-                    : null,
-                optionalText(section),
-                optionalText(contact_number)
-            ]
-        );
-
-        await logActivity(
-            rows[0].user_id,
-            'student',
-            'student_registered',
-            {
-                student_number: rows[0].student_number
-            }
-        );
-
-        res.status(201).json({
-            message: 'Student registered successfully',
-            user: {
-                ...rows[0],
-                id: rows[0].user_id,
-                name: fullName(rows[0])
-            }
-        });
-    } catch (error) {
-        if (error.code === '23505') {
-            return res.status(409).json({
-                error: 'Email or student number is already registered'
-            });
-        }
-
-        handleError(res, 'Registration', error);
-    }
-});
-
-// ========================================
-// LOGIN FOR ALL ACCOUNT TYPES (CENTRALIZED)
-// ========================================
-
-app.post('/api/auth/login', async (req, res) => {
-    const { email, password } = req.body || {};
-
-    if (
-        typeof email !== 'string' ||
-        typeof password !== 'string' ||
-        !email.trim() ||
-        !password
-    ) {
-        return res.status(400).json({
-            error: 'Email and password are required'
-        });
-    }
-
-    try {
-        const normalizedEmail = email.trim().toLowerCase();
-
-        const result = await pool.query(
-            `SELECT
-                user_id AS id,
-                first_name,
-                last_name,
-                email,
-                password_hash,
-                role,
-                student_number,
-                position,
-                contact_number,
-                course,
-                year_level,
-                section,
-                is_active
-             FROM users
-             WHERE email = $1`,
-            [normalizedEmail]
-        );
-
-        if (result.rows.length === 0) {
-            return res.status(401).json({
-                error: 'Invalid email or password'
-            });
-        }
-
-        const account = result.rows[0];
-
-        if (!account.is_active) {
-            return res.status(403).json({
-                error: 'Account is inactive. Please contact administration.'
-            });
-        }
-
-        const validPassword = await bcrypt.compare(
-            password,
-            account.password_hash
-        );
-
-        if (!validPassword) {
-            return res.status(401).json({
-                error: 'Invalid email or password'
-            });
-        }
-
-        const name = fullName(account);
-
-        const token = jwt.sign(
-            {
-                user_id: account.id,
-                role: account.role,
-                name,
-                email: account.email
-            },
-            JWT_SECRET,
-            {
-                expiresIn: '8h'
-            }
-        );
-
-        await logActivity(
-            account.id,
-            account.role,
-            'login',
-            {
-                email: account.email
-            }
-        );
-
-        res.json({
-            token,
-            role: account.role,
-            name,
-            userId: account.id,
-            user: {
-                id: account.id,
-                user_id: account.id,
-                role: account.role,
-                name,
-                email: account.email,
-                position: account.position,
-                student_number: account.student_number,
-                course: account.course,
-                year_level: account.year_level,
-                section: account.section
-            }
-        });
-    } catch (error) {
-        handleError(res, 'Login', error);
-    }
-});
+app.use('/api/auth', createAuthRouter({ pool, jwtSecret: JWT_SECRET, sendEmail: sendVerificationEmail }));
 
 app.get('/api/auth/me', authenticateToken, (req, res) => {
     const {
@@ -1057,20 +854,41 @@ const updateOwnProfile = (role) => async (req, res) => {
     if (!hasText(first_name) || !hasText(last_name) || !accountEmailIsValid(email)) {
         return res.status(400).json({ error: 'First name, last name, and a valid email address are required' });
     }
+    const client = await pool.connect();
     try {
-        const { rows } = await pool.query(
-            `UPDATE users SET first_name=$1, last_name=$2, email=$3, contact_number=$4,
+        await client.query('BEGIN');
+        const existing = await client.query('SELECT email FROM users WHERE user_id=$1 AND role=$2 FOR UPDATE', [req.user.id, role]);
+        if (!existing.rows[0]) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Profile not found' });
+        }
+        const normalizedEmail = email.trim().toLowerCase();
+        const emailChanged = existing.rows[0].email.toLowerCase() !== normalizedEmail;
+        if (emailChanged) await client.query('DELETE FROM account_verification_otps WHERE user_id=$1', [req.user.id]);
+        const { rows } = await client.query(
+            `UPDATE users SET first_name=$1, last_name=$2, email=$3,
+                    email_verified_at=CASE WHEN lower(email)<>$3 THEN NULL ELSE email_verified_at END,
+                    contact_number=$4,
                     position=CASE WHEN $5::boolean THEN $6 ELSE position END, updated_at=CURRENT_TIMESTAMP
              WHERE user_id=$7 AND role=$8
              RETURNING user_id AS id, first_name, last_name, email, student_number, course, year_level, section,
                        position, contact_number, role, is_active, created_by, created_at, updated_at`,
-            [first_name.trim(), last_name.trim(), email.trim().toLowerCase(), optionalText(contact_number), role === 'admin', optionalText(position), req.user.id, role]);
-        if (!rows[0]) return res.status(404).json({ error: 'Profile not found' });
-        await logActivity(req.user.id, role, 'profile_updated', { user_id: req.user.id });
-        res.json({ ...rows[0], name: fullName(rows[0]) });
+            [first_name.trim(), last_name.trim(), normalizedEmail, optionalText(contact_number), role === 'admin', optionalText(position), req.user.id, role]);
+        const challenge = emailChanged ? await issueOrReuseOtp(client, {
+            userId: req.user.id, email: normalizedEmail, jwtSecret: JWT_SECRET, sendEmail: sendVerificationEmail
+        }) : null;
+        await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'profile_updated', $3)`,
+            [req.user.id, role, JSON.stringify({ user_id: req.user.id, email_changed: emailChanged })]);
+        await client.query('COMMIT');
+        res.json({ ...rows[0], name: fullName(rows[0]), verification_required: emailChanged, challenge_id: challenge?.challenge_id });
     } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
         if (error.code === '23505') return res.status(409).json({ error: 'Email is already registered' });
+        if (error.code === 'OTP_EMAIL_UNAVAILABLE') return res.status(503).json({ error: 'Email verification is temporarily unavailable. Your profile was not changed.' });
+        if (error.status) return res.status(error.status).json({ error: error.message });
         handleError(res, `Updating ${role} profile`, error);
+    } finally {
+        client.release();
     }
 };
 
@@ -1162,6 +980,7 @@ app.get('/api/appointments/:id/information-requests', authenticateToken, authori
 app.get('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
+        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT r.id, r.question, r.response, r.status, r.created_at, r.responded_at,
                     u.first_name AS student_first_name, u.last_name AS student_last_name
@@ -1171,6 +990,8 @@ app.get('/api/admin/appointments/:id/information-requests', authenticateToken, a
         );
         const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1', [Number(req.params.id)]);
         if (!appointment.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'appointment_information_requests', subjectType: 'appointment', subjectIds: [Number(req.params.id)] });
         res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching appointment information requests', error);
@@ -1182,6 +1003,7 @@ app.post('/api/admin/appointments/:id/information-requests', authenticateToken, 
     if (!accountIdIsValid(req.params.id) || !hasText(question) || question.trim().length > 1000) {
         return res.status(400).json({ error: 'Provide a valid appointment and question (up to 1000 characters)' });
     }
+    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -1246,7 +1068,7 @@ app.patch('/api/appointments/:id/information-requests/:requestId', authenticateT
 const validateProposalSlot = async (client, appointmentId, userId, scheduleId, date, time) => {
     const appointmentResult = await client.query(
         `SELECT a.id, a.user_id, a.status, a.appointment_type_id, a.appointment_date::text AS appointment_date,
-                a.appointment_time::text AS appointment_time, t.duration_minutes, t.capacity_per_slot
+                a.appointment_time::text AS appointment_time, t.duration_minutes, t.capacity_per_slot, t.scheduling_restrictions
          FROM appointments a JOIN appointment_types t ON t.id=a.appointment_type_id
          WHERE a.id=$1 AND a.status IN ('pending', 'confirmed') FOR UPDATE OF a`, [appointmentId]
     );
@@ -1260,6 +1082,9 @@ const validateProposalSlot = async (client, appointmentId, userId, scheduleId, d
     );
     const schedule = scheduleResult.rows[0];
     if (!schedule) return { error: 'The proposed schedule is unavailable', status: 400 };
+    const { rows: dateRows } = await client.query('SELECT CURRENT_DATE::text AS today');
+    const restrictionError = scheduleRestrictionError(appointment.scheduling_restrictions, { date, staffId: schedule.user_id, today: dateRows[0].today });
+    if (restrictionError) return { error: restrictionError, status: 400 };
     const start = timeToSeconds(schedule.start_time);
     const selected = timeToSeconds(time);
     const duration = appointment.duration_minutes * 60;
@@ -1310,6 +1135,7 @@ app.get('/api/appointments/:id/schedule-proposals', authenticateToken, authorize
 app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
+        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT p.id, p.schedule_id, p.proposed_date::text AS proposed_date, p.proposed_time::text AS proposed_time,
                     p.message, p.response_reason, p.status, p.created_at, p.responded_at,
@@ -1331,6 +1157,7 @@ app.post('/api/admin/appointments/:id/schedule-proposals', authenticateToken, au
         || !isValidDateOnly(date) || !isValidTime(time) || (message !== undefined && (typeof message !== 'string' || message.trim().length > 1000))) {
         return res.status(400).json({ error: 'Provide a valid appointment, schedule, date, time, and optional message' });
     }
+    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -1554,7 +1381,8 @@ app.post(
             reason,
             schedule_id,
             appointment_type_id,
-            additional_information = {}
+            additional_information = {},
+            consent
         } = req.body || {};
 
         if (!isValidDateOnly(date) || !isValidTime(time)
@@ -1573,8 +1401,17 @@ app.post(
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
+            const consentPolicy = await client.query(
+                'SELECT version, disclaimer_text, required_documents, require_signature FROM clinic_appointment_consent_policy WHERE id=1 FOR SHARE'
+            );
+            const student = await client.query('SELECT concat_ws(\' \', first_name, last_name) AS full_name FROM users WHERE user_id=$1', [req.user.id]);
+            const consentValidation = validateConsentAcknowledgment(consentPolicy.rows[0], consent, student.rows[0]?.full_name);
+            if (!consentValidation.valid) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: consentValidation.error });
+            }
             const appointmentType = await client.query(
-                'SELECT id, duration_minutes, capacity_per_slot, requires_approval, required_information FROM appointment_types WHERE id = $1 AND is_active = TRUE FOR SHARE',
+                'SELECT id, name, description, duration_minutes, capacity_per_slot, requires_approval, required_information, scheduling_restrictions FROM appointment_types WHERE id = $1 AND is_active = TRUE FOR SHARE',
                 [Number(appointment_type_id)]
             );
             if (!appointmentType.rows[0]) {
@@ -1587,7 +1424,8 @@ app.post(
                 return res.status(400).json({ error: 'Complete all required appointment information', missing_information: missingInformation });
             }
             const schedule = await client.query(
-                `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time
+                `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time,
+                        staff.first_name, staff.last_name
                  FROM staff_schedules ss
                  JOIN users staff ON staff.user_id = ss.user_id
                  WHERE ss.id = $1 AND ss.is_available = TRUE
@@ -1600,6 +1438,14 @@ app.post(
             if (!schedule.rows[0]) {
                 await client.query('ROLLBACK');
                 return res.status(400).json({ error: 'Selected schedule is unavailable for that date or time' });
+            }
+            const { rows: todayRows } = await client.query('SELECT CURRENT_DATE::text AS today');
+            const restrictionError = scheduleRestrictionError(appointmentType.rows[0].scheduling_restrictions, {
+                date, staffId: schedule.rows[0].user_id, today: todayRows[0].today
+            });
+            if (restrictionError) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: restrictionError });
             }
 
             const selectedSeconds = timeToSeconds(time);
@@ -1691,6 +1537,10 @@ app.post(
                 actorRole: req.user.role
             });
 
+            await persistConsentAcknowledgment(client, {
+                appointmentId: rows[0].id, userId: req.user.id, policy: consentPolicy.rows[0], acknowledgment: consent
+            });
+
             await client.query(
                 `INSERT INTO activity_logs (actor_id, actor_role, action, details)
                  VALUES ($1, 'student', 'appointment_booked', $2)`,
@@ -1698,7 +1548,8 @@ app.post(
             );
             await createNotification(client, {
                 userId: req.user.id, appointmentId: rows[0].id, type: 'booking_submitted',
-                title: 'Appointment request received', message: 'Your clinic appointment request was received.',
+                ...buildBookingNotification({ appointment: rows[0], appointmentType: appointmentType.rows[0],
+                    staff: schedule.rows[0], requiredDocuments: consentPolicy.rows[0].required_documents }),
                 dedupeKey: `appointment:${rows[0].id}:booking-submitted:user:${req.user.id}`
             });
             if (rows[0].status === 'pending') await notifyActiveAdmins(client, {
@@ -1818,6 +1669,8 @@ app.get('/api/student/records', authenticateToken, authorizeRole(['student']), a
             WHERE r.user_id = $1 AND r.record_status='finalized' AND a.status='completed'
             ORDER BY r.visit_date DESC
         `, [req.user.id]);
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'student_own_records', subjectType: 'patient_record', subjectIds: rows.map(row => row.id), studentId: req.user.id });
         res.json(rows);
     } catch (err) {
         console.error(err);
@@ -1903,84 +1756,24 @@ app.get('/api/admin/reports/appointments', authenticateToken, authorizeRole(['ad
 // ADMIN AND SUPER ADMIN: ALL APPOINTMENTS
 // ========================================
 
-app.get(
-    '/api/admin/appointments',
-    authenticateToken,
-    authorizeRole(['admin', 'super_admin']),
-    async (req, res) => {
-        try {
-            const { rows } = await pool.query(
-                `SELECT
-                    a.id,
-                    a.reference_number,
-                    a.user_id,
-                    a.appointment_date,
-                    a.appointment_time,
-                    a.reason,
-                    a.status,
-                    a.created_at,
-                    a.updated_at,
-                    attendance.status AS attendance_status,
-                    attendance.checked_in_at,
 
-                    s.student_number AS school_id,
-                    s.student_number,
-                    CONCAT_WS(
-                        ' ',
-                        s.first_name,
-                        s.last_name
-                    ) AS student_name,
-
-                    s.first_name AS student_first_name,
-                    s.last_name AS student_last_name,
-                    s.email AS student_email,
-                    s.course,
-                    s.year_level,
-                    s.section,
-                    s.contact_number,
-
-                    staff.first_name AS admin_first_name,
-                    staff.last_name AS admin_last_name,
-
-                    EXISTS (
-                        SELECT 1
-                        FROM patient_records pr
-                        WHERE pr.appointment_id = a.id
-                    ) AS has_medical_record
-
-                FROM appointments a
-
-                INNER JOIN users s
-                    ON s.user_id = a.user_id
-
-                LEFT JOIN staff_schedules ss
-                    ON a.schedule_id = ss.id
-
-                LEFT JOIN users staff
-                    ON ss.user_id = staff.user_id
-                LEFT JOIN appointment_attendance attendance
-                    ON attendance.appointment_id = a.id
-
-                ORDER BY
-                    a.appointment_date DESC,
-                    a.appointment_time DESC,
-                    a.id DESC`
-            );
-
-            res.json(rows);
-        } catch (error) {
-            handleError(
-                res,
-                'Fetching all appointments',
-                error
-            );
-        }
+app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    try {
+        const rows = await getAdminAppointments(pool, req.user.id);
+        if (rows[0]?.can_view_sensitive_details) await auditClinicalRecordRead(pool, {
+            actorId: req.user.id, actorRole: req.user.role, resource: 'appointments.sensitive_list',
+            subjectType: 'appointment', subjectIds: rows.map(row => row.id)
+        });
+        res.json(rows);
+    } catch (error) {
+        handleError(res, 'Fetching all appointments', error);
     }
-);
+});
 
 app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
+        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT h.id, h.event_type, h.previous_status, h.new_status, h.actor_id,
                     h.actor_role, h.reason, h.metadata, h.created_at,
@@ -1994,6 +1787,8 @@ app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(
             const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1', [Number(req.params.id)]);
             if (!appointment.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
         }
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'appointment_history', subjectType: 'appointment', subjectIds: [Number(req.params.id)] });
         res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching appointment history', error);
@@ -2002,6 +1797,7 @@ app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(
 
 app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     try {
+        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const { rows } = await pool.query(
             `SELECT r.id, r.appointment_id, r.student_id, r.requested_date, r.requested_time,
                     r.student_reason, r.status, r.created_at, a.reference_number,
@@ -2012,7 +1808,9 @@ app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['adm
              JOIN users s ON s.user_id=r.student_id
              ORDER BY (r.status='pending') DESC, r.created_at, r.id`
         );
-        res.json(rows);
+        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'appointment_reschedule_requests', subjectType: 'appointment', subjectIds: rows.map(row => row.appointment_id) });
+        res.json(rows.map(row => canViewDetails ? row : { ...row, student_id: null, student_reason: null }));
     } catch (error) {
         handleError(res, 'Fetching reschedule requests', error);
     }
@@ -2069,7 +1867,10 @@ app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole
                 dedupeKey: `reschedule-request:${rows[0].id}:rejected:user:${appointment.rows[0].user_id}`
             });
             await client.query('COMMIT');
-            return res.json({ message: 'Reschedule request rejected', request: rows[0] });
+            return res.json({ message: 'Reschedule request rejected', request: {
+                id: rows[0].id, appointment_id: rows[0].appointment_id, status: rows[0].status,
+                updated_at: rows[0].updated_at
+            } });
         }
 
         const schedule = await client.query(
@@ -2126,7 +1927,13 @@ app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole
             dedupeKey: `reschedule-request:${rows[0].id}:approved:user:${appointment.rows[0].user_id}`
         });
         await client.query('COMMIT');
-        res.json({ message: 'Reschedule request approved', request: rows[0], appointment: updatedAppointment.rows[0] });
+        res.json({ message: 'Reschedule request approved', request: {
+            id: rows[0].id, appointment_id: rows[0].appointment_id, status: rows[0].status,
+            updated_at: rows[0].updated_at
+        }, appointment: {
+            id: updatedAppointment.rows[0].id, appointment_date: updatedAppointment.rows[0].appointment_date,
+            appointment_time: updatedAppointment.rows[0].appointment_time, status: updatedAppointment.rows[0].status
+        } });
     } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         handleError(res, 'Reviewing reschedule request', error);
@@ -2187,6 +1994,10 @@ app.patch(
                 await client.query('ROLLBACK');
                 return res.status(403).json({ error: 'Clinical documentation permission is required to start a consultation' });
             }
+            if (status.toLowerCase() === 'completed' && !await readClinicalPermission(client, req.user.id, 'can_document', true)) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ error: 'Clinical documentation permission is required to complete a consultation' });
+            }
             const existing = await client.query('SELECT * FROM appointments WHERE id=$1 FOR UPDATE', [Number(req.params.id)]);
             if (!existing.rows[0]) {
                 await client.query('ROLLBACK');
@@ -2203,7 +2014,8 @@ app.patch(
                     `SELECT a.id, a.user_id, a.schedule_id, a.appointment_type_id,
                             a.appointment_date::text AS appointment_date, a.appointment_time::text AS appointment_time,
                             t.duration_minutes, t.capacity_per_slot, ss.user_id AS staff_id,
-                            ss.start_time::text AS start_time, ss.end_time::text AS end_time, ss.is_available
+                            ss.start_time::text AS start_time, ss.end_time::text AS end_time, ss.is_available,
+                            t.scheduling_restrictions
                      FROM appointments a JOIN appointment_types t ON t.id=a.appointment_type_id
                      JOIN staff_schedules ss ON ss.id=a.schedule_id WHERE a.id=$1 FOR UPDATE OF ss`, [existing.rows[0].id]
                 );
@@ -2212,6 +2024,14 @@ app.patch(
                 if (!slot?.is_available || !isFutureDate?.rows[0]?.valid) {
                     await client.query('ROLLBACK');
                     return res.status(409).json({ error: 'The appointment schedule is no longer available' });
+                }
+                const { rows: todayRows } = await client.query('SELECT CURRENT_DATE::text AS today');
+                const restrictionError = scheduleRestrictionError(slot.scheduling_restrictions, {
+                    date: slot.appointment_date, staffId: slot.staff_id, today: todayRows[0].today
+                });
+                if (restrictionError) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: restrictionError });
                 }
                 const start = timeToSeconds(slot.appointment_time);
                 const duration = slot.duration_minutes * 60;
@@ -2277,15 +2097,47 @@ app.patch(
             });
             await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'appointment_status_updated', $3)`,
                 [req.user.id, req.user.role, JSON.stringify({ appointment_id: rows[0].id, status: nextStatus })]);
-            if (rows[0].user_id) await createNotification(client, {
-                userId: rows[0].user_id, appointmentId: rows[0].id, type: `appointment_${nextStatus}`,
-                title: nextStatus === 'confirmed' ? 'Appointment confirmed' : nextStatus === 'rejected' ? 'Appointment request declined' : 'Appointment updated',
-                message: `Your appointment status is now ${nextStatus.replace(/_/g, ' ')}. Open your appointment details for more information.`,
-                dedupeKey: `appointment:${rows[0].id}:status:${nextStatus}:${String(rows[0].updated_at)}:user:${rows[0].user_id}`
-            });
+            if (rows[0].user_id) {
+                const details = await client.query(
+                    `SELECT t.name AS type_name, t.description AS type_description,
+                            staff.first_name, staff.last_name,
+                            COALESCE(ack.required_documents_snapshot, policy.required_documents, '[]'::jsonb) AS required_documents
+                     FROM appointments a LEFT JOIN appointment_types t ON t.id=a.appointment_type_id
+                     LEFT JOIN staff_schedules ss ON ss.id=a.schedule_id LEFT JOIN users staff ON staff.user_id=ss.user_id
+                     LEFT JOIN appointment_consent_acknowledgments ack ON ack.appointment_id=a.id
+                     LEFT JOIN clinic_appointment_consent_policy policy ON policy.id=1 WHERE a.id=$1`, [rows[0].id]
+                );
+                const info = details.rows[0] || {};
+                let followUpInstructions = '';
+                let nextAppointmentGuidance = '';
+                if (nextStatus === 'completed') {
+                    const record = await client.query(`SELECT instructions, follow_up_recommendation FROM patient_records
+                        WHERE appointment_id=$1 AND record_status='finalized'`, [rows[0].id]);
+                    followUpInstructions = record.rows[0]?.instructions || '';
+                    nextAppointmentGuidance = record.rows[0]?.follow_up_recommendation || '';
+                }
+                const notification = buildStatusNotification({
+                    status: nextStatus,
+                    appointment: rows[0],
+                    appointmentType: { name: info.type_name || 'Clinic appointment', description: info.type_description },
+                    staff: info,
+                    requiredDocuments: info.required_documents || [],
+                    rejectionReason: nextStatus === 'rejected' ? optionalText(reason) : '',
+                    followUpInstructions, nextAppointmentGuidance
+                });
+                await createNotification(client, {
+                    userId: rows[0].user_id, appointmentId: rows[0].id, type: `appointment_${nextStatus}`,
+                    ...notification,
+                    ...(nextStatus !== 'confirmed' ? { emailMessage: `Your appointment was updated. Sign in to CCAR to review the ${nextStatus.replace(/_/g, ' ')} status.` } : {}),
+                    dedupeKey: `appointment:${rows[0].id}:status:${nextStatus}:${String(rows[0].updated_at)}:user:${rows[0].user_id}`
+                });
+            }
             if (['cancelled', 'rejected'].includes(nextStatus)) await notifyWaitlistForReleasedSlot(client, rows[0]);
             await client.query('COMMIT');
-            res.json({ message: 'Appointment status updated', appointment: rows[0] });
+            res.json({ message: 'Appointment status updated', appointment: {
+                id: rows[0].id, status: rows[0].status, appointment_date: rows[0].appointment_date,
+                appointment_time: rows[0].appointment_time, updated_at: rows[0].updated_at
+            } });
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
             handleError(res, 'Updating appointment', error);
@@ -2374,7 +2226,11 @@ app.patch(
                     [req.user.id, req.user.role, JSON.stringify({ appointment_id: rows[0].id, appointment_date, appointment_time })]
                 );
                 await client.query('COMMIT');
-                return res.json({ message: 'Appointment rescheduled successfully', appointment: rows[0] });
+                return res.json({ message: 'Appointment rescheduled successfully', appointment: {
+                    id: rows[0].id, appointment_date: rows[0].appointment_date,
+                    appointment_time: rows[0].appointment_time, status: rows[0].status,
+                    updated_at: rows[0].updated_at
+                } });
             } catch (error) {
                 await client.query('ROLLBACK').catch(() => {});
                 throw error;
@@ -2639,17 +2495,62 @@ const validAppointmentType = (body) => typeof body?.name === 'string' && body.na
     && (body.capacity_per_slot === undefined || (Number.isInteger(body.capacity_per_slot) && body.capacity_per_slot >= 1 && body.capacity_per_slot <= 100))
     && (body.requires_approval === undefined || typeof body.requires_approval === 'boolean')
     && (body.required_information === undefined || (Array.isArray(body.required_information) && body.required_information.every(field => typeof field === 'string' && field.trim() && field.length <= 80)))
-    && (body.scheduling_restrictions === undefined || (body.scheduling_restrictions && typeof body.scheduling_restrictions === 'object' && !Array.isArray(body.scheduling_restrictions)));
+    && (body.scheduling_restrictions === undefined || validSchedulingRestrictions(body.scheduling_restrictions));
 
 app.get('/api/appointment-types', authenticateToken, authorizeRole(['student']), async (req, res) => {
     try {
         const { rows } = await pool.query(
-            `SELECT id, name, description, duration_minutes, capacity_per_slot, requires_approval, required_information
+            `SELECT id, name, description, duration_minutes, capacity_per_slot, requires_approval, required_information, scheduling_restrictions
              FROM appointment_types WHERE is_active = TRUE ORDER BY name`
         );
         res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching appointment types', error);
+    }
+});
+
+app.get('/api/appointment-consent', authenticateToken, authorizeRole(['student']), async (req, res) => {
+    try {
+        const { rows } = await pool.query(`SELECT version, disclaimer_text, required_documents, require_signature
+            FROM clinic_appointment_consent_policy WHERE id=1`);
+        if (!rows[0]) return res.status(503).json({ error: 'Appointment consent policy is not configured' });
+        res.json(rows[0]);
+    } catch (error) {
+        handleError(res, 'Fetching appointment consent policy', error);
+    }
+});
+
+app.get('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    try {
+        const { rows } = await pool.query(`SELECT version, disclaimer_text, required_documents, require_signature
+            FROM clinic_appointment_consent_policy WHERE id=1`);
+        if (!rows[0]) return res.status(503).json({ error: 'Appointment consent policy is not configured' });
+        res.json(rows[0]);
+    } catch (error) {
+        handleError(res, 'Fetching appointment consent policy', error);
+    }
+});
+
+app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    const { disclaimer_text, required_documents, require_signature } = req.body || {};
+    if (typeof disclaimer_text !== 'string' || !disclaimer_text.trim() || disclaimer_text.trim().length > 10000
+        || !Array.isArray(required_documents) || required_documents.length > 20
+        || required_documents.some(document => typeof document !== 'string' || !document.trim() || document.trim().length > 160)
+        || typeof require_signature !== 'boolean') {
+        return res.status(400).json({ error: 'Provide disclaimer text, up to 20 required documents, and a signature requirement' });
+    }
+    try {
+        const { rows } = await pool.query(`UPDATE clinic_appointment_consent_policy
+            SET version=version+1, disclaimer_text=$1, required_documents=$2::jsonb,
+                require_signature=$3, updated_by=$4, updated_at=CURRENT_TIMESTAMP
+            WHERE id=1
+            RETURNING version, disclaimer_text, required_documents, require_signature, updated_at`,
+        [disclaimer_text.trim(), JSON.stringify(required_documents.map(document => document.trim())), require_signature, req.user.id]);
+        if (!rows[0]) return res.status(503).json({ error: 'Appointment consent policy is not configured' });
+        await logActivity(req.user.id, req.user.role, 'appointment_consent_policy_updated', { version: rows[0].version });
+        res.json(rows[0]);
+    } catch (error) {
+        handleError(res, 'Updating appointment consent policy', error);
     }
 });
 
@@ -2730,11 +2631,11 @@ app.get('/api/available-slots', authenticateToken, authorizeRole(['student']), a
     }
     try {
         const typeResult = await pool.query(
-            'SELECT duration_minutes, capacity_per_slot FROM appointment_types WHERE id=$1 AND is_active=TRUE',
+            'SELECT duration_minutes, capacity_per_slot, scheduling_restrictions FROM appointment_types WHERE id=$1 AND is_active=TRUE',
             [Number(appointment_type_id)]
         );
         if (!typeResult.rows[0]) return res.status(400).json({ error: 'Choose an active appointment type' });
-        const { duration_minutes: duration, capacity_per_slot: capacity } = typeResult.rows[0];
+        const { duration_minutes: duration, capacity_per_slot: capacity, scheduling_restrictions: restrictions } = typeResult.rows[0];
         const policy = await pool.query('SELECT pending_requests_reserve_capacity FROM clinic_appointment_policy WHERE id=1');
         const pendingReserves = policy.rows[0]?.pending_requests_reserve_capacity !== false;
         const clinicHours = await pool.query(
@@ -2752,14 +2653,18 @@ app.get('/api/available-slots', authenticateToken, authorizeRole(['student']), a
              ORDER BY ss.start_time, ss.id`,
             [date, schedule_id === undefined ? null : Number(schedule_id)]
         );
-        if (!schedules.rows.length) return res.json([]);
+        const todayResult = await pool.query('SELECT CURRENT_DATE::text AS today');
+        const allowedSchedules = schedules.rows.filter(schedule => !scheduleRestrictionError(restrictions, {
+            date, staffId: schedule.user_id, today: todayResult.rows[0].today
+        }));
+        if (!allowedSchedules.length) return res.json([]);
         const exceptions = await pool.query(
             `SELECT staff_id, start_date::text AS start_date, end_date::text AS end_date,
                     start_time::text AS start_time, end_time::text AS end_time
              FROM staff_schedule_exceptions
              WHERE is_active=TRUE AND start_date <= $1::date AND end_date >= $1::date
                AND (staff_id IS NULL OR staff_id=ANY($2::int[]))`,
-            [date, schedules.rows.map(row => row.user_id)]
+            [date, allowedSchedules.map(row => row.user_id)]
         );
         const bookings = await pool.query(
             `SELECT a.schedule_id, a.user_id, a.appointment_type_id, a.appointment_time::text AS time,
@@ -2771,7 +2676,7 @@ app.get('/api/available-slots', authenticateToken, authorizeRole(['student']), a
             [date, schedules.rows.map(row => row.schedule_id), req.user.id]
         );
         const slots = [];
-        for (const schedule of schedules.rows) {
+        for (const schedule of allowedSchedules) {
             const start = timeToSeconds(schedule.start_time);
             const end = timeToSeconds(schedule.end_time);
             for (let time = start; time + duration * 60 <= end; time += duration * 60) {
@@ -2992,6 +2897,9 @@ app.get(
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
         try {
+            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
+                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+            }
             const { rows } = await pool.query(`
                 SELECT
                     (SELECT COUNT(*)::int
@@ -3029,6 +2937,9 @@ app.get(
     authenticateToken,
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
+        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
+            return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+        }
         try {
             const { rows } = await pool.query(`
                 SELECT
@@ -3054,6 +2965,10 @@ app.get(
                 ORDER BY s.first_name ASC, s.last_name ASC
             `);
 
+            await auditClinicalRecordRead(pool, {
+                actorId: req.user.id, actorRole: req.user.role, resource: 'patient_record_students',
+                subjectType: 'student', subjectIds: rows.map(row => row.id)
+            });
             res.json(rows);
         } catch (error) {
             handleError(res, 'Fetching patient record students', error);
@@ -3099,13 +3014,14 @@ app.get(
     authenticateToken,
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
+        if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Student ID is invalid' });
         try {
             if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
                 return res.status(403).json({ error: 'Clinical record viewing permission is required' });
             }
             const { rows } = await pool.query(
                 `SELECT 
-                    a.id, 
+                    a.id, pr.id AS record_id,
                     a.appointment_date, 
                     a.appointment_time, 
                     a.reason, 
@@ -3123,6 +3039,11 @@ app.get(
                 [req.params.id]
             );
 
+            await auditClinicalRecordRead(pool, {
+                actorId: req.user.id, actorRole: req.user.role, resource: 'student_appointment_history',
+                subjectType: 'patient_record', subjectIds: rows.map(row => row.record_id).filter(Boolean),
+                studentId: Number(req.params.id)
+            });
             res.json(rows);
         } catch (error) {
             handleError(res, 'Fetching student appointment history', error);
@@ -3132,14 +3053,104 @@ app.get(
 
 app.get('/api/admin/students', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     try {
+        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
+            return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+        }
         const { rows } = await pool.query(
             "SELECT user_id as id, CONCAT(first_name, ' ', last_name) as full_name, student_number as school_id FROM users WHERE role = 'student' ORDER BY first_name ASC"
         );
+        await auditClinicalRecordRead(pool, {
+            actorId: req.user.id, actorRole: req.user.role, resource: 'student_list',
+            subjectType: 'student', subjectIds: rows.map(row => row.id)
+        });
         res.json(rows);
     } catch (err) {
         console.error("Error fetching students:", err);
         res.status(500).json({ error: 'Failed to fetch students list' });
     }
+});
+
+app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
+    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+    try {
+        const student = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='student'", [Number(req.params.studentId)]);
+        if (!student.rows[0]) return res.status(404).json({ error: 'Student not found' });
+        const { rows } = await pool.query(
+            `SELECT d.id, d.student_id, d.appointment_id, d.file_name, d.mime_type,
+                    octet_length(d.file_data)::int AS size_bytes, d.uploaded_at,
+                    u.first_name AS uploaded_by_first_name, u.last_name AS uploaded_by_last_name
+             FROM patient_documents d JOIN users u ON u.user_id=d.uploaded_by
+             WHERE d.student_id=$1 ORDER BY d.uploaded_at DESC, d.id DESC`, [Number(req.params.studentId)]
+        );
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'patient_documents.list', subjectType: 'patient_document', subjectIds: rows.map(row => row.id),
+            studentId: Number(req.params.studentId) });
+        res.json(rows);
+    } catch (error) { handleError(res, 'Fetching patient documents', error); }
+});
+
+app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
+    if (!await readClinicalPermission(pool, req.user.id, 'can_document')) return res.status(403).json({ error: 'Clinical documentation permission is required' });
+    const contentLength = Number(req.get('content-length'));
+    if (!Number.isSafeInteger(contentLength) || contentLength < 1) return res.status(411).json({ error: 'Document content length is required' });
+    if (contentLength > MAX_PATIENT_DOCUMENT_BYTES) return res.status(413).json({ error: 'Patient documents must be 5 MB or smaller' });
+    let fileName;
+    try { fileName = decodeURIComponent(req.get('x-document-name') || ''); }
+    catch { return res.status(400).json({ error: 'Document file name is invalid' }); }
+    const appointmentId = req.get('x-appointment-id');
+    if (appointmentId && !accountIdIsValid(appointmentId)) return res.status(400).json({ error: 'Appointment ID is invalid' });
+    try {
+        const chunks = [];
+        let received = 0;
+        for await (const chunk of req) {
+            received += chunk.length;
+            if (received <= MAX_PATIENT_DOCUMENT_BYTES) chunks.push(chunk);
+        }
+        if (received !== contentLength || received > MAX_PATIENT_DOCUMENT_BYTES) return res.status(413).json({ error: 'Document size is invalid or exceeds 5 MB' });
+        const fileData = Buffer.concat(chunks);
+        const validation = validatePatientDocument({ name: fileName, contentType: req.get('content-type'), data: fileData });
+        if (!validation.valid) return res.status(400).json({ error: validation.error });
+        const student = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='student'", [Number(req.params.studentId)]);
+        if (!student.rows[0]) return res.status(404).json({ error: 'Student not found' });
+        if (appointmentId) {
+            const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1 AND user_id=$2', [Number(appointmentId), Number(req.params.studentId)]);
+            if (!appointment.rows[0]) return res.status(400).json({ error: 'Appointment does not belong to this student' });
+        }
+        const { rows } = await insertPatientDocument(pool, { studentId: Number(req.params.studentId),
+            appointmentId: appointmentId ? Number(appointmentId) : null, name: validation.name,
+            mimeType: validation.mimeType, data: fileData, uploadedBy: req.user.id });
+        await logActivity(req.user.id, req.user.role, 'patient_document_uploaded', { student_id: Number(req.params.studentId), document_id: rows[0].id });
+        res.status(201).json(rows[0]);
+    } catch (error) { handleError(res, 'Uploading patient document', error); }
+});
+
+app.get('/api/admin/patient-documents/:id/download', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
+    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+    try {
+        const { rows } = await pool.query('SELECT id, student_id, file_name, mime_type, file_data FROM patient_documents WHERE id=$1', [Number(req.params.id)]);
+        const document = rows[0];
+        if (!document) return res.status(404).json({ error: 'Patient document not found' });
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'patient_document.download', subjectType: 'patient_document', subjectIds: [document.id], studentId: document.student_id });
+        res.attachment(document.file_name);
+        res.set('Content-Type', document.mime_type);
+        res.set('X-Content-Type-Options', 'nosniff');
+        res.send(document.file_data);
+    } catch (error) { handleError(res, 'Downloading patient document', error); }
+});
+
+app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
+    if (!await readClinicalPermission(pool, req.user.id, 'can_document')) return res.status(403).json({ error: 'Clinical documentation permission is required' });
+    try {
+        const { rows } = await pool.query('DELETE FROM patient_documents WHERE id=$1 RETURNING id, student_id', [Number(req.params.id)]);
+        if (!rows[0]) return res.status(404).json({ error: 'Patient document not found' });
+        await logActivity(req.user.id, req.user.role, 'patient_document_deleted', { student_id: rows[0].student_id, document_id: rows[0].id });
+        res.json({ deleted: true, id: rows[0].id });
+    } catch (error) { handleError(res, 'Deleting patient document', error); }
 });
 
 app.get(
@@ -3164,6 +3175,10 @@ app.get(
                  ORDER BY r.visit_date DESC`
             );
 
+            await auditClinicalRecordRead(pool, {
+                actorId: req.user.id, actorRole: req.user.role, resource: 'patient_records.list',
+                subjectType: 'patient_record', subjectIds: rows.map(row => row.id)
+            });
             res.json(
                 rows.map(row => ({
                     ...row,
@@ -3366,10 +3381,15 @@ app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['
         return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     }
     try {
+        const record = await pool.query('SELECT user_id FROM patient_records WHERE id=$1', [Number(req.params.id)]);
         const { rows } = await pool.query(
             `SELECT id, record_id, previous_values, amended_values, reason, amended_by, created_at
              FROM patient_record_amendments WHERE record_id=$1 ORDER BY created_at, id`, [Number(req.params.id)]
         );
+        await auditClinicalRecordRead(pool, {
+            actorId: req.user.id, actorRole: req.user.role, resource: 'patient_record.amendments',
+            subjectType: 'patient_record', subjectIds: [Number(req.params.id)], studentId: record.rows[0]?.user_id || null
+        });
         res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching clinical record amendments', error);
@@ -3513,6 +3533,10 @@ app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin', 'sup
              WHERE ($1::varchar IS NULL OR f.status=$1)
              ORDER BY (f.status='requested') DESC, f.created_at, f.id`, [status || null]
         );
+        await auditClinicalRecordRead(pool, {
+            actorId: req.user.id, actorRole: req.user.role, resource: 'appointment_follow_ups',
+            subjectType: 'appointment_follow_up', subjectIds: rows.map(row => row.id)
+        });
         res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching follow-up requests', error);
@@ -3699,6 +3723,9 @@ app.get(
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
         try {
+            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
+                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
+            }
             const { rows } = await pool.query(
                 `SELECT
                     user_id AS id,
@@ -3720,6 +3747,11 @@ app.get(
                     error: 'Student not found'
                 });
             }
+
+            await auditClinicalRecordRead(pool, {
+                actorId: req.user.id, actorRole: req.user.role, resource: 'student_search',
+                subjectType: 'student', subjectIds: [rows[0].id], studentId: rows[0].id
+            });
 
             res.json({
                 ...rows[0],
@@ -3904,13 +3936,18 @@ const updateManagedAccount = (role) => async (req, res) => {
     try {
         client = await pool.connect();
         await client.query('BEGIN');
-        const existing = await client.query('SELECT user_id FROM users WHERE user_id=$1 AND role=$2 FOR UPDATE', [Number(req.params.id), role]);
+        const existing = await client.query('SELECT user_id, email FROM users WHERE user_id=$1 AND role=$2 FOR UPDATE', [Number(req.params.id), role]);
         if (!existing.rows[0]) {
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Account not found' });
         }
+        if (existing.rows[0].email.toLowerCase() !== body.email.trim().toLowerCase()) {
+            await client.query('DELETE FROM account_verification_otps WHERE user_id=$1', [Number(req.params.id)]);
+        }
         const updated = await client.query(
-            `UPDATE users SET ${assignments}, updated_at=CURRENT_TIMESTAMP WHERE user_id=${idParameter} AND role='${role}'
+            `UPDATE users SET ${assignments},
+                    email_verified_at=CASE WHEN lower(email)<>$3 THEN NULL ELSE email_verified_at END,
+                    updated_at=CURRENT_TIMESTAMP WHERE user_id=${idParameter} AND role='${role}'
              RETURNING user_id AS id, first_name, last_name, email, student_number, course, year_level, section,
                        position, contact_number, is_active, created_by, created_at, updated_at`, values);
         await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, $3, $4)`,
@@ -4373,8 +4410,15 @@ const processAppointmentAutomations = async () => {
         if (policy?.reminder_offsets_minutes?.length && policy.clinic_timezone) {
             const due = await client.query(
                 `SELECT a.id, a.user_id, a.appointment_date::text AS appointment_date,
-                        a.appointment_time::text AS appointment_time, t.name AS type_name, offsets.minutes
+                        a.appointment_time::text AS appointment_time, a.status,
+                        t.name AS type_name, t.description AS type_description,
+                        staff.first_name, staff.last_name,
+                        COALESCE(ack.required_documents_snapshot, policy.required_documents, '[]'::jsonb) AS required_documents,
+                        offsets.minutes
                  FROM appointments a JOIN appointment_types t ON t.id=a.appointment_type_id
+                 LEFT JOIN staff_schedules ss ON ss.id=a.schedule_id LEFT JOIN users staff ON staff.user_id=ss.user_id
+                 LEFT JOIN appointment_consent_acknowledgments ack ON ack.appointment_id=a.id
+                 LEFT JOIN clinic_appointment_consent_policy policy ON policy.id=1
                  CROSS JOIN unnest($1::smallint[]) AS offsets(minutes)
                  WHERE a.status='confirmed' AND a.user_id IS NOT NULL
                    AND (((a.appointment_date+a.appointment_time) AT TIME ZONE $2)
@@ -4383,18 +4427,52 @@ const processAppointmentAutomations = async () => {
                         - make_interval(mins=>offsets.minutes)) > CURRENT_TIMESTAMP - INTERVAL '7 days'
                  ORDER BY a.id, offsets.minutes`, [policy.reminder_offsets_minutes, policy.clinic_timezone]
             );
-            for (const appointment of due.rows) await createNotification(client, {
-                userId: appointment.user_id, appointmentId: appointment.id, type: 'appointment_reminder',
-                title: 'Appointment reminder',
-                message: `Reminder: ${appointment.type_name} is scheduled for ${appointment.appointment_date} at ${appointment.appointment_time.slice(0, 5)}.`,
-                dedupeKey: `appointment:${appointment.id}:reminder:${appointment.minutes}:user:${appointment.user_id}`
-            });
+            for (const appointment of due.rows) {
+                const reminder = buildBookingNotification({ appointment,
+                    appointmentType: { name: appointment.type_name, description: appointment.type_description },
+                    staff: appointment, requiredDocuments: appointment.required_documents || [] });
+                await createNotification(client, {
+                    userId: appointment.user_id, appointmentId: appointment.id, type: 'appointment_reminder',
+                    title: 'Appointment reminder', message: `Reminder. ${reminder.message}`,
+                    dedupeKey: `appointment:${appointment.id}:reminder:${appointment.minutes}:user:${appointment.user_id}`
+                });
+            }
         }
         await client.query('COMMIT');
     } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         console.error('Appointment automation failed:', error.message);
     } finally { client.release(); }
+};
+
+const processNotificationEmailOutbox = async () => {
+    if (!isNotificationEmailEnabled()) return;
+    const { rows } = await pool.query(
+        `WITH ready AS (
+            SELECT id FROM notification_email_outbox
+            WHERE sent_at IS NULL AND attempts < 10 AND available_at <= CURRENT_TIMESTAMP
+              AND (locked_until IS NULL OR locked_until < CURRENT_TIMESTAMP)
+            ORDER BY available_at, id LIMIT 20 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE notification_email_outbox outbox
+         SET locked_until=CURRENT_TIMESTAMP + INTERVAL '2 minutes'
+         FROM ready WHERE outbox.id=ready.id
+         RETURNING outbox.id, outbox.recipient_email, outbox.subject, outbox.body, outbox.attempts`
+    );
+    for (const email of rows) {
+        try {
+            await sendNotificationEmail({ to: email.recipient_email, subject: email.subject, text: email.body });
+            await pool.query('UPDATE notification_email_outbox SET sent_at=CURRENT_TIMESTAMP, locked_until=NULL, last_error=NULL WHERE id=$1', [email.id]);
+        } catch (error) {
+            const attempts = email.attempts + 1;
+            const delayMinutes = Math.min(1440, 2 ** Math.min(attempts, 10));
+            await pool.query(
+                `UPDATE notification_email_outbox SET attempts=$2, available_at=CURRENT_TIMESTAMP + ($3::int * INTERVAL '1 minute'),
+                    locked_until=NULL, last_error=$4 WHERE id=$1`,
+                [email.id, attempts, delayMinutes, String(error.message || 'SMTP delivery failed').slice(0, 500)]
+            );
+        }
+    }
 };
 
 // ========================================
@@ -4408,9 +4486,16 @@ try {
         `PostgreSQL connection successful: ${process.env.DB_NAME}`
     );
 
+    if (process.env.NOTIFICATION_EMAIL_ENABLED === 'true' && !isNotificationEmailEnabled()) {
+        console.error('Notification email is enabled but SMTP settings are incomplete; queued appointment emails will not be created.');
+    }
+
     const automationTimer = setInterval(() => { void processAppointmentAutomations(); }, 60_000);
     automationTimer.unref();
+    const notificationEmailTimer = setInterval(() => { void processNotificationEmailOutbox().catch(error => console.error('Notification email delivery failed:', error.message)); }, 30_000);
+    notificationEmailTimer.unref();
     void processAppointmentAutomations();
+    void processNotificationEmailOutbox();
 
     app.listen(PORT, () => {
         console.log(

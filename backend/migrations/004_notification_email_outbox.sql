@@ -1,0 +1,18 @@
+BEGIN;
+ALTER TABLE notifications ALTER COLUMN message TYPE VARCHAR(6000);
+CREATE TABLE IF NOT EXISTS notification_email_outbox (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    notification_id BIGINT NOT NULL UNIQUE REFERENCES notifications(id) ON DELETE CASCADE,
+    recipient_email VARCHAR NOT NULL,
+    subject VARCHAR(160) NOT NULL,
+    body TEXT NOT NULL,
+    attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 10),
+    available_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    locked_until TIMESTAMP WITHOUT TIME ZONE,
+    sent_at TIMESTAMP WITHOUT TIME ZONE,
+    last_error VARCHAR(500),
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_notification_email_outbox_pending
+    ON notification_email_outbox (available_at, id) WHERE sent_at IS NULL;
+COMMIT;

@@ -547,7 +547,7 @@ export default function ManageAppointments() {
                                                         <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{appt.reference_number}</div>
                                             </td>
                                             <td style={{ maxWidth: '220px', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                                                {appt.reason || '—'}
+                                                {appt.can_view_sensitive_details ? (appt.reason || 'No reason provided.') : 'Restricted'}
                                             </td>
                                             <td>
                                                 {appt.has_medical_record ? (
@@ -614,7 +614,7 @@ export default function ManageAppointments() {
                                                         </>
                                                     )}
 
-                                                    {['confirmed', 'in_consultation'].includes(status) && (
+                                                    {appt.can_view_sensitive_details && ['confirmed', 'in_consultation'].includes(status) && (
                                                         <>
                                                             <button
                                                                 type="button"
@@ -718,11 +718,11 @@ export default function ManageAppointments() {
                                 <h4 style={{ margin: '0 0 8px 0', color: '#3b82f6', fontSize: '0.95rem' }}>Student Information</h4>
                                 <div><strong>Name:</strong> {viewAppt.student_name}</div>
                                 <div><strong>Student Number:</strong> {viewAppt.school_id}</div>
-                                <div><strong>Course:</strong> {viewAppt.course || '—'}</div>
-                                <div><strong>Year Level:</strong> {viewAppt.year_level || '—'}</div>
-                                <div><strong>Section:</strong> {viewAppt.section || '—'}</div>
-                                <div><strong>Email:</strong> {viewAppt.student_email || '—'}</div>
-                                <div><strong>Contact:</strong> {viewAppt.contact_number || '—'}</div>
+                                <div><strong>Course:</strong> {viewAppt.course || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
+                                <div><strong>Year Level:</strong> {viewAppt.year_level || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
+                                <div><strong>Section:</strong> {viewAppt.section || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
+                                <div><strong>Email:</strong> {viewAppt.student_email || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
+                                <div><strong>Contact:</strong> {viewAppt.contact_number || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
                             </div>
 
                             <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
@@ -731,17 +731,17 @@ export default function ManageAppointments() {
                                 <div><strong>Date:</strong> {formatDate(viewAppt.appointment_date)}</div>
                                 <div><strong>Time:</strong> {formatTime(viewAppt.appointment_time)}</div>
                                 <div><strong>Status:</strong> <span style={{ textTransform: 'capitalize', fontWeight: 'bold' }}>{viewAppt.status}</span></div>
-                                <div><strong>Medical Record:</strong> {viewAppt.has_medical_record ? 'With Medical Record' : 'No Medical Record'}</div>
+                                {viewAppt.can_view_sensitive_details && <div><strong>Medical Record:</strong> {viewAppt.has_medical_record ? 'With Medical Record' : 'No Medical Record'}</div>}
                                 <div><strong>Created At:</strong> {viewAppt.created_at ? new Date(viewAppt.created_at).toLocaleString() : '—'}</div>
                             </div>
                         </div>
 
                         <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong style={{ display: 'block', marginBottom: '4px', color: '#374151' }}>Reason for Appointment:</strong>
-                            <p style={{ margin: 0, color: '#4b5563', whiteSpace: 'pre-wrap' }}>{viewAppt.reason || 'No reason provided.'}</p>
+                            <p style={{ margin: 0, color: '#4b5563', whiteSpace: 'pre-wrap' }}>{viewAppt.can_view_sensitive_details ? (viewAppt.reason || 'No reason provided.') : 'Restricted to authorized clinic staff.'}</p>
                         </div>
 
-                        <section aria-label="Appointment review history" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                        {viewAppt.can_view_sensitive_details && <section aria-label="Appointment review history" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Review history</strong>
                             {historyLoading ? <p role="status">Loading history…</p> : appointmentHistory.length === 0 ? <p>No history available.</p> : appointmentHistory.map(item => (
                                 <div key={item.id} style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, marginTop: 8 }}>
@@ -750,7 +750,7 @@ export default function ManageAppointments() {
                                     <small>{new Date(item.created_at).toLocaleString()}</small>
                                 </div>
                             ))}
-                        </section>
+                        </section>}
 
                         <section aria-label="Attendance" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Attendance</strong>
@@ -775,7 +775,7 @@ export default function ManageAppointments() {
                             </form>
                         </section>
 
-                        <section aria-label="Student information requests" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                        {viewAppt.can_view_sensitive_details && <section aria-label="Student information requests" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Request information from student</strong>
                             {informationRequests.map(item => <div key={item.id} style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, marginTop: 8 }}>
                                 <div><strong>{item.status === 'answered' ? 'Answered' : 'Awaiting reply'}:</strong> {item.question}</div>
@@ -807,7 +807,7 @@ export default function ManageAppointments() {
                                 <textarea id="appointment-information-question" value={informationQuestion} onChange={event => setInformationQuestion(event.target.value)} maxLength={1000} rows={3} required />
                                 <button type="submit" disabled={!informationQuestion.trim() || informationSaving}>{informationSaving ? 'Sending…' : 'Send request'}</button>
                             </form>}
-                        </section>
+                        </section>}
 
                         <section aria-label="Alternative schedule proposals" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Propose an alternative schedule</strong>

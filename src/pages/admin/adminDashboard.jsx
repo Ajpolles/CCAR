@@ -374,7 +374,7 @@ export default function AdminDashboard() {
                                             {appointmentFilter === 'all' && <td>{formatDate(appt.appointment_date)}</td>}
                                             <td>{formatTime(appt.appointment_time)}</td>
                                             <td>{appt.student_name || 'Unknown Student'}</td>
-                                            <td>{appt.reason || '—'}</td>
+                                            <td>{appt.can_view_sensitive_details ? (appt.reason || 'No reason provided.') : 'Restricted'}</td>
                                             <td>
                                                 {[appt.admin_first_name, appt.admin_last_name].filter(Boolean).join(' ') || 'Unassigned'}
                                             </td>
@@ -637,7 +637,7 @@ export default function AdminDashboard() {
                                 </div>
                                 <div className="admin-modal-reason">
                                     <strong>Reason for Visit:</strong>
-                                    <p>{selectedAppointment.reason || 'No reason provided.'}</p>
+                                    <p>{selectedAppointment.can_view_sensitive_details ? (selectedAppointment.reason || 'No reason provided.') : 'Restricted to authorized clinic staff.'}</p>
                                 </div>
                             </div>
 

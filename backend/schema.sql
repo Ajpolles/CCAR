@@ -15,11 +15,24 @@ CREATE TABLE users (
     position VARCHAR,
     contact_number VARCHAR,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    email_verified_at TIMESTAMP WITH TIME ZONE,
     created_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT users_role_check CHECK (role IN ('student', 'admin', 'super_admin')),
     CONSTRAINT users_student_number_required CHECK (role <> 'student' OR student_number IS NOT NULL)
+);
+
+CREATE TABLE account_verification_otps (
+    user_id INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    challenge_id UUID NOT NULL UNIQUE,
+    code_hash CHAR(64) NOT NULL,
+    expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+    sent_window_started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    sent_count SMALLINT NOT NULL DEFAULT 1 CHECK (sent_count BETWEEN 1 AND 5),
+    last_sent_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE staff_schedules (
@@ -97,6 +110,30 @@ CREATE TABLE appointments (
     ))
 );
 
+CREATE TABLE clinic_appointment_consent_policy (
+    id SMALLINT PRIMARY KEY CHECK (id=1),
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    disclaimer_text TEXT NOT NULL CHECK (length(trim(disclaimer_text)) > 0),
+    required_documents JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(required_documents)='array'),
+    require_signature BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_by INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
+    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+INSERT INTO clinic_appointment_consent_policy (id, disclaimer_text) VALUES (1,
+    'Clinic appointments are not for medical emergencies. If you may be experiencing an emergency, contact local emergency services. Review the appointment details and any required documents before booking. The clinic may contact you about this appointment using your account contact information.');
+
+CREATE TABLE appointment_consent_acknowledgments (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    appointment_id INTEGER NOT NULL UNIQUE REFERENCES appointments(id) ON DELETE RESTRICT,
+    user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE RESTRICT,
+    policy_version INTEGER NOT NULL CHECK (policy_version > 0),
+    disclaimer_snapshot TEXT NOT NULL,
+    required_documents_snapshot JSONB NOT NULL CHECK (jsonb_typeof(required_documents_snapshot)='array'),
+    acknowledged_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    signature_name VARCHAR(160),
+    CONSTRAINT appointment_consent_signature_not_blank CHECK (signature_name IS NULL OR length(trim(signature_name)) > 0)
+);
+
 CREATE TABLE appointment_status_history (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     appointment_id INTEGER NOT NULL REFERENCES appointments(id) ON DELETE RESTRICT,
@@ -156,12 +193,26 @@ CREATE TABLE notifications (
     appointment_id INTEGER REFERENCES appointments(id) ON DELETE SET NULL,
     type VARCHAR(48) NOT NULL,
     title VARCHAR(160) NOT NULL,
-    message VARCHAR(500) NOT NULL,
+    message VARCHAR(6000) NOT NULL,
     dedupe_key VARCHAR(180) NOT NULL UNIQUE,
     is_read BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     read_at TIMESTAMP WITHOUT TIME ZONE,
     CONSTRAINT notifications_read_state_check CHECK (is_read = (read_at IS NOT NULL))
+);
+
+CREATE TABLE notification_email_outbox (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    notification_id BIGINT NOT NULL UNIQUE REFERENCES notifications(id) ON DELETE CASCADE,
+    recipient_email VARCHAR NOT NULL,
+    subject VARCHAR(160) NOT NULL,
+    body TEXT NOT NULL,
+    attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 10),
+    available_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    locked_until TIMESTAMP WITHOUT TIME ZONE,
+    sent_at TIMESTAMP WITHOUT TIME ZONE,
+    last_error VARCHAR(500),
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE clinic_attendance_policy (
@@ -283,6 +334,17 @@ CREATE TABLE patient_records (
     CONSTRAINT uk_appointment_id UNIQUE (appointment_id)
 );
 
+CREATE TABLE patient_documents (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE RESTRICT,
+    appointment_id INTEGER REFERENCES appointments(id) ON DELETE RESTRICT,
+    file_name VARCHAR(180) NOT NULL,
+    mime_type VARCHAR(32) NOT NULL CHECK (mime_type IN ('application/pdf','image/png','image/jpeg','image/webp')),
+    file_data BYTEA NOT NULL,
+    uploaded_by INTEGER NOT NULL REFERENCES users(user_id) ON DELETE RESTRICT,
+    uploaded_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE staff_clinical_permissions (
     user_id INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE RESTRICT,
     can_view_records BOOLEAN NOT NULL DEFAULT FALSE,
@@ -385,6 +447,7 @@ CREATE INDEX idx_schedule_proposals_appointment ON appointment_schedule_proposal
 CREATE UNIQUE INDEX idx_schedule_proposals_one_pending ON appointment_schedule_proposals (appointment_id) WHERE status = 'pending';
 CREATE INDEX idx_notifications_user_created ON notifications (user_id, created_at DESC, id DESC);
 CREATE INDEX idx_notifications_user_unread ON notifications (user_id, created_at DESC) WHERE is_read=FALSE;
+CREATE INDEX idx_notification_email_outbox_pending ON notification_email_outbox (available_at, id) WHERE sent_at IS NULL;
 CREATE INDEX idx_attendance_status_updated ON appointment_attendance (status, updated_at DESC);
 CREATE INDEX idx_attendance_history_appointment ON appointment_attendance_history (appointment_id, created_at, id);
 CREATE INDEX idx_waiting_queue_date_status_position ON clinic_waiting_queue (queue_date, status, position, id);
@@ -392,6 +455,7 @@ CREATE UNIQUE INDEX idx_waiting_queue_active_position ON clinic_waiting_queue (q
 CREATE INDEX idx_waiting_queue_history_entry ON clinic_waiting_queue_history (queue_entry_id, created_at, id);
 CREATE UNIQUE INDEX idx_reschedule_requests_one_pending ON appointment_reschedule_requests (appointment_id) WHERE status = 'pending';
 CREATE INDEX idx_patient_records_student ON patient_records (user_id);
+CREATE INDEX idx_patient_documents_student ON patient_documents (student_id, uploaded_at DESC, id DESC);
 CREATE INDEX idx_patient_record_amendments_record ON patient_record_amendments (record_id, created_at, id);
 CREATE INDEX idx_appointment_follow_ups_student ON appointment_follow_ups (requested_by, created_at DESC);
 CREATE INDEX idx_appointment_follow_ups_status ON appointment_follow_ups (status, requested_date);

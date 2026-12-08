@@ -401,6 +401,7 @@ export default function SuperAdminDashboard() {
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                    <a href="/super-admin/clinic-availability" style={{ color: '#fff', textDecoration: 'underline' }}>Clinic policy and permissions</a>
                     <div style={{ textAlign: 'right', fontSize: '0.85rem' }}>
                         <div style={{ fontWeight: '600' }}>{user?.name || 'Super Administrator'}</div>
                         <div style={{ color: '#10b981' }}>Authorized Super Admin</div>

@@ -8,6 +8,7 @@ import './App.css';
 const CCARSLandingPage = lazy(() => import('./pages/landingpage/LandingPage'));
 const Login = lazy(() => import('./pages/auth/login'));
 const Register = lazy(() => import('./pages/auth/register'));
+const VerifyEmail = lazy(() => import('./pages/auth/VerifyEmail'));
 const StudentLayout = lazy(() => import('./layouts/StudentLayout'));
 const StudentDashboard = lazy(() => import('./pages/student/Dashboard'));
 const BookAppointment = lazy(() => import('./pages/student/BookAppointment'));
@@ -76,6 +77,7 @@ function App() {
                     {/* Authentication Routes */}
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
+                    <Route path="/verify-email" element={<VerifyEmail />} />
                     
                     {/* Student Routes */}
                     <Route element={<RoleProtectedRoute allowedRoles={['student']} />}>
@@ -109,6 +111,7 @@ function App() {
                     {/* Super Admin Routes */}
                     <Route element={<RoleProtectedRoute allowedRoles={['super_admin']} />}>
                         <Route path="/super-admin/dashboard" element={<SuperAdminDashboard />} />
+                        <Route path="/super-admin/clinic-availability" element={<ManageClinicAvailability />} />
                     </Route>
 
                     <Route path="/unauthorized" element={<h1>403 - Access Denied</h1>} />

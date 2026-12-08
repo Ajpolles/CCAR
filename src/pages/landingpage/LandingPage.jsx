@@ -1,5 +1,6 @@
 import { apiFetch } from '../../services/api';
 import { useState, useContext } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext'; // Adjust path if needed
 import { 
   Calendar, CheckCircle, Stethoscope, Shield, Menu,
@@ -18,6 +19,7 @@ function DentalIcon({ className = "w-5 h-5" }) {
 
 export default function CCARSLandingPage() {
   const { login } = useContext(AuthContext);
+  const navigate = useNavigate();
   
   // UI States
   const [activeModal, setActiveModal] = useState(null); // 'student-login', 'student-register', 'staff-login'
@@ -45,7 +47,10 @@ export default function CCARSLandingPage() {
       
       if (!res.ok) throw new Error(data.error);
       
-      // Use AuthContext to log the user in
+      if (data.verification_required) {
+        navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+        return;
+      }
       login(data);
       setActiveModal(null); // Close modal on success
     } catch (err) {
@@ -81,9 +86,7 @@ export default function CCARSLandingPage() {
       
       if (!res.ok) throw new Error(data.error);
       
-      // Clear form and switch to login
-      setSuccessMsg('Registration successful! Please log in.');
-      setActiveModal('student-login');
+      navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
     } catch (err) {
       setError(err.message);
     }

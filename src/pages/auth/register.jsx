@@ -29,7 +29,7 @@ export default function Register() {
             const data = await res.json();
             
             if (!res.ok) throw new Error(data.error);
-            navigate('/', { state: { message: 'Registration successful! Please log in.' } });
+            navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
         } catch (err) {
             setError(err.message);
         }
