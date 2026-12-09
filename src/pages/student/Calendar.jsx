@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
 import AppointmentCalendar from '../../components/AppointmentCalendar';
@@ -20,7 +20,6 @@ export default function StudentCalendar() {
     const [schedules, setSchedules] = useState([]);
     const [appointments, setAppointments] = useState([]);
     const [selectedDoctorId, setSelectedDoctorId] = useState(null);
-    const [search, setSearch] = useState('');
     const [error, setError] = useState('');
     const [types, setTypes] = useState([]);
     const [selectedAppt, setSelectedAppt] = useState(null);
@@ -141,8 +140,7 @@ export default function StudentCalendar() {
         return [...byId.values()];
     }, [schedules]);
 
-    const visibleDoctors = doctors.filter(doctor =>
-        `${doctor.name} ${doctor.specialization}`.toLowerCase().includes(search.trim().toLowerCase()));
+    const visibleDoctors = doctors;
 
     const weekKeys = useMemo(() => Array.from({ length: 7 }, (_, i) => toDateKey(addDays(weekStart, i))), [weekStart]);
 
@@ -213,10 +211,6 @@ export default function StudentCalendar() {
 
     const leftPanel = (
         <div className="cc-panel">
-            <div className="cc-search">
-                <Search size={16} />
-                <input aria-label="Search doctors" placeholder="Search" value={search} onChange={event => setSearch(event.target.value)} />
-            </div>
             {error && <p role="alert" style={{ color: '#b91c1c', padding: '0 10px' }}>{error}</p>}
             {visibleDoctors.length === 0 && !error && <p className="cc-empty">No clinic schedules are published yet. You can still submit an advance appointment request from the booking page.</p>}
             {visibleDoctors.map(doctor => (
@@ -234,12 +228,7 @@ export default function StudentCalendar() {
                     </span>
                 </button>
             ))}
-            <div className="cc-panel-actions">
-                <button type="button" className="submit-btn" onClick={() => navigate('/student/appointments?tab=book')}>Book an Appointment</button>
-                <button type="button" className="action-view-btn" onClick={() => navigate('/student/appointments?tab=book')}>
-                    Advance Appointment Request — Not Yet Confirmed
-                </button>
-            </div>
+
         </div>
     );
 

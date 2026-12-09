@@ -63,7 +63,7 @@ export default function Records() {
 
                 {followUpMessage && <p role="status">{followUpMessage}</p>}
                 {loading ? (
-                    <p className="empty-text">Loading records...</p>
+                    <p className="empty-text">Loading records…</p>
                 ) : records.length === 0 ? (
                     <p className="empty-text">No medical records found.</p>
                 ) : (

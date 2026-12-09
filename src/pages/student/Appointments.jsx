@@ -25,10 +25,17 @@ export default function StudentAppointmentsPage() {
     const [types, setTypes] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
-    const [search, setSearch] = useState('');
+    const [search, setSearch] = useState(() => searchParams.get('search') || '');
+
+    useEffect(() => {
+        Promise.resolve().then(() => setSearch(searchParams.get('search') || ''));
+    }, [searchParams]);
     const [concern, setConcern] = useState('');
-    const [category, setCategory] = useState('All');
-    const [selectedDoctorId, setSelectedDoctorId] = useState(null);
+    const [category, setCategory] = useState(() => searchParams.get('specialty') || 'All');
+    const [selectedDoctorId, setSelectedDoctorId] = useState(() => {
+        const carried = Number(searchParams.get('doctor_id'));
+        return Number.isInteger(carried) && carried > 0 ? carried : null;
+    });
     const [selectedTypeId, setSelectedTypeId] = useState('');
 
     useEffect(() => {

@@ -446,7 +446,7 @@ export default function BookAppointment() {
                     <div className="form-group">
                         <label htmlFor="appointment_type_id">Appointment type</label>
                         <select id="appointment_type_id" name="appointment_type_id" value={formData.appointment_type_id || ''} onChange={handleChange} required disabled={loadingSchedules || appointmentTypes.length === 0}>
-                            <option value="">{loadingSchedules ? 'Loading appointment types...' : 'Choose an appointment type'}</option>
+                            <option value="">{loadingSchedules ? 'Loading appointment types…' : 'Choose an appointment type'}</option>
                             {appointmentTypes.map(type => <option key={type.id} value={type.id}>{type.name} ({type.duration_minutes} min){type.requires_approval ? ' · Staff approval required' : ''}</option>)}
                         </select>
                         {!loadingSchedules && appointmentTypes.length === 0 && <p role="status">The clinic has not configured any bookable appointment types yet.</p>}
@@ -481,7 +481,7 @@ export default function BookAppointment() {
                     <div className="form-group">
                         <label htmlFor="schedule_id">Available clinic schedule</label>
                         <select id="schedule_id" name="schedule_id" value={formData.schedule_id || ''} onChange={handleChange} required={!advanceRequested} disabled={loadingSchedules || schedulesForDate.length === 0}>
-                            <option value="">{loadingSchedules ? 'Loading schedules...' : 'Choose a schedule'}</option>
+                            <option value="">{loadingSchedules ? 'Loading schedules…' : 'Choose a schedule'}</option>
                             {schedulesForDate.map(schedule => <option key={schedule.id} value={schedule.id}>
                                 {String(schedule.available_date).slice(0, 10)} · {schedule.admin_first_name} {schedule.admin_last_name} · {timeValue(schedule.start_time)}–{timeValue(schedule.end_time)}
                             </option>)}
@@ -493,7 +493,7 @@ export default function BookAppointment() {
                     <div className="form-group">
                         <label htmlFor="time">Time</label>
                         <select id="time" name="time" value={formData.time} onChange={handleChange} required={!advanceRequested} disabled={!selectedSchedule || !selectedAppointmentType || loadingSlots || slots.length === 0}>
-                            <option value="">{loadingSlots ? 'Loading time slots...' : 'Choose an available time'}</option>
+                            <option value="">{loadingSlots ? 'Loading time slots…' : 'Choose an available time'}</option>
                             {slots.map(slot => <option key={`${slot.schedule_id}-${slot.time}`} value={slot.time}>{timeValue(slot.time)}{slot.remaining_capacity < selectedAppointmentType.capacity_per_slot ? ` (${slot.remaining_capacity} spaces left)` : ''}</option>)}
                         </select>
                         {!loadingSlots && selectedSchedule && selectedAppointmentType && slots.length === 0 && <p role="status">There are no open slots for this appointment type and schedule.</p>}
@@ -530,7 +530,7 @@ export default function BookAppointment() {
                             id="reason" 
                             name="reason" 
                             rows="4"
-                            placeholder="Please briefly describe why you need an appointment..."
+                            placeholder="Please briefly describe why you need an appointment…"
                             value={formData.reason} 
                             onChange={handleChange} 
                             required 
@@ -584,7 +584,7 @@ export default function BookAppointment() {
 
                     {professionLoadFailed && <p role="alert">The profession disclaimer could not be loaded right now. The clinic disclaimer below still applies; if this persists, please check your connection and reload.</p>}
                     <button type="submit" className="submit-btn" disabled={isSubmitting || (reviewing && (!consentAcknowledged || (professionTemplate && !professionAcknowledged) || (consentPolicy?.require_signature && !signatureName.trim())))}>
-                        {isSubmitting ? 'Booking...' : reviewing ? 'Submit Appointment' : 'Review appointment'}
+                        {isSubmitting ? 'Booking…' : reviewing ? 'Submit Appointment' : 'Review appointment'}
                     </button>
                 </form>
             </div>

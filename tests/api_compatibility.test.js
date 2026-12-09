@@ -51,12 +51,19 @@ test('booking date is freely selectable and the review card scrolls internally',
     assert.ok(bookAppointment.includes("overflowY: 'auto'"));
 });
 
-test('student dashboard surfaces booking, next step, and notifications', () => {
-    assert.ok(studentDashboard.includes('Book an Appointment'));
-    assert.ok(studentDashboard.includes('/student/appointments?tab=book'));
+test('student dashboard surfaces booking, next step, and notifications', async () => {
+    assert.equal(studentDashboard.includes('>Book an Appointment</button>'), false, 'duplicate dashboard booking buttons removed; booking starts from a doctor profile');
+    assert.ok(studentDashboard.includes('/student/appointments?tab=schedule'));
     assert.ok(studentDashboard.includes('/api/notifications?limit=5'));
-    assert.ok(studentDashboard.includes('Recent Notifications'));
-    assert.ok(studentDashboard.includes('Pending Requests'));
+    assert.ok(studentDashboard.includes('Notifications'));
+    assert.ok(studentDashboard.includes('pending request'));
+    assert.ok(studentDashboard.includes('specialtyShortcuts'));
+    const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    assert.ok(studentLayout.includes('student-topnav'));
+    assert.ok(studentLayout.includes('Find Doctors'));
+    assert.ok(studentLayout.includes('My Health Records'));
+    assert.equal(studentLayout.includes('sidebar'), false);
+    assert.ok(studentDashboard.includes('specialtyShortcuts'));
 });
 
 test('advance appointment request is offered in booking and labelled for staff', async () => {
@@ -101,7 +108,7 @@ test('complete workflow surfaces: upload, filters, dashboard stats, history, can
     assert.ok(manageAppointments.includes('Cancellation reason (required'));
     assert.ok(adminDashboard.includes('Pending Advance Requests'));
     assert.ok(adminDashboard.includes('In Consultation'));
-    assert.ok(studentDashboard.includes('Appointment History'));
+    assert.ok(studentDashboard.includes('My Appointments'));
 });
 
 test('appointment calendars use real endpoints and are routed for both roles', async () => {
@@ -130,7 +137,7 @@ test('appointment calendars use real endpoints and are routed for both roles', a
     // appointments page at the same path; its information-request +
     // reschedule-withdraw actions live in the calendar popup.
     assert.ok(appJsx.includes('path="/student/appointments" element={<StudentAppointmentsPage />}'));
-    assert.equal(studentLayout.includes('My Appointments'), false);
+    assert.ok(studentLayout.includes('My Appointments'));
     assert.ok(studentCalendar.includes('/information-requests/'));
     assert.ok(studentCalendar.includes('Withdraw request'));
     assert.ok(doctorCalendar.includes("apiFetch('/api/admin/appointments'"));
@@ -214,6 +221,16 @@ test('standalone Waitlists page retired; waitlist lives inside My Schedule', asy
     assert.ok(unified.includes('WaitlistSection'));
     assert.ok(waitlistSection.includes("apiFetch('/api/waitlist'"));
     assert.ok(waitlistSection.includes('/waitlist-offers/'));
+});
+
+test('no duplicate student search bars: only the Appointments doctor search remains', async () => {
+    const layout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const unified = await readFile(new URL('../src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
+    const calendar = await readFile(new URL('../src/pages/student/Calendar.jsx', import.meta.url), 'utf8');
+    assert.equal(layout.includes('student-topsearch'), false);
+    assert.equal(layout.includes('submitSearch'), false);
+    assert.ok(unified.includes('aria-label="Search doctors or specialists"'));
+    assert.equal(calendar.includes('aria-label="Search doctors"'), false);
 });
 
 test('environment templates document every connector variable and secrets stay ignored', async () => {

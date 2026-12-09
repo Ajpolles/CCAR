@@ -1,0 +1,96 @@
+/* Student Dashboard refresh — screenshot theme: white/light-gray, blue accents. */
+.dash-page { display: grid; gap: 18px; }
+
+.dash-hero { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
+.dash-greeting { flex: 1 1 320px; min-width: 260px; }
+.dash-greeting h1 { margin: 6px 0 6px; font-size: 1.7rem; color: #1c2138; }
+.dash-greeting p { margin: 0 0 14px; color: #6b7396; max-width: 420px; }
+
+.dash-specialties { display: flex; gap: 12px; flex-wrap: wrap; }
+.dash-spec-card {
+    position: relative;
+    min-width: 168px;
+    flex: 1 1 168px;
+    max-width: 220px;
+    text-align: left;
+    background: #ffffff;
+    border: 1px solid #e6e8f0;
+    border-radius: 16px;
+    box-shadow: 0 2px 10px rgba(35, 41, 70, 0.05);
+    padding: 16px;
+    cursor: pointer;
+    color: inherit;
+}
+.dash-spec-card:hover { background: #f0f6fe; }
+.dash-spec-name { font-weight: 700; font-size: 1rem; }
+.dash-spec-count { color: #6b7396; font-size: 0.82rem; margin-top: 6px; }
+.dash-spec-arrow {
+    position: absolute; top: 10px; right: 10px;
+    width: 30px; height: 30px; border-radius: 10px;
+    background: #eef2f8; color: #334155;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+
+.dash-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; align-items: start; }
+.dash-card {
+    background: #ffffff;
+    border: 1px solid #e6e8f0;
+    border-radius: 18px;
+    box-shadow: 0 2px 10px rgba(35, 41, 70, 0.05);
+    padding: 18px;
+    display: grid;
+    gap: 12px;
+    align-content: start;
+}
+.dash-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.dash-card-head h3 { margin: 0; font-size: 1.02rem; }
+.dash-viewall { border: none; background: transparent; color: #2f9df4; font-weight: 600; cursor: pointer; font-size: 0.85rem; }
+
+.dash-mini-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: center; }
+.dash-mini-stats div { background: #f7f8fa; border-radius: 12px; padding: 10px 6px; }
+.dash-mini-stats strong { display: block; font-size: 1.15rem; }
+.dash-mini-stats span { font-size: 0.72rem; color: #8a93b8; }
+
+.dash-next-name { font-weight: 700; font-size: 1.05rem; }
+.dash-next-sub { color: #6b7396; font-size: 0.85rem; }
+.dash-next-when { font-weight: 600; }
+
+.dash-list { display: grid; gap: 8px; }
+.dash-list-item {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    text-align: left; border: 1px solid #eef1f6; background: #fbfcfe;
+    border-radius: 14px; padding: 10px 12px; cursor: pointer; color: inherit;
+}
+.dash-list-item:hover { background: #f0f6fe; }
+.dash-list-avatar {
+    width: 38px; height: 38px; border-radius: 50%; flex: 0 0 38px;
+    background: #dbe7fd; color: #3d4b85; font-weight: 700; font-size: 0.75rem;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.dash-list-main { flex: 1 1 auto; min-width: 0; }
+.dash-list-title { font-weight: 600; font-size: 0.9rem; overflow-wrap: anywhere; }
+.dash-list-sub { font-size: 0.78rem; color: #8a93b8; }
+
+.dash-doctors-strip {
+    display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 8px;
+    scrollbar-width: thin;
+}
+.dash-doctor-mini {
+    flex: 0 0 190px;
+    display: flex; align-items: center; gap: 10px;
+    background: #ffffff; border: 1px solid #e6e8f0; border-radius: 999px;
+    padding: 7px 14px 7px 7px; cursor: pointer; color: inherit; text-align: left;
+}
+.dash-doctor-mini:hover { background: #f0f6fe; }
+.dash-doctor-mini .dash-list-avatar { width: 34px; height: 34px; flex-basis: 34px; }
+
+.dash-empty { color: #8a93b8; font-size: 0.9rem; margin: 0; }
+
+@media (max-width: 1080px) {
+    .dash-grid { grid-template-columns: 1fr 1fr; }
+}
+
+@media (max-width: 720px) {
+    .dash-grid { grid-template-columns: 1fr; }
+        .dash-spec-card { flex-basis: 150px; }
+}

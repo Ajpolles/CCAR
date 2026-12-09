@@ -654,7 +654,7 @@ export default function SuperAdminDashboard() {
                                     type="text"
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
-                                    placeholder={managementTab === 'students' ? 'Search by name, email, or student number...' : managementTab === 'admins' ? 'Search by name, email, or position...' : 'Search by name or email...'}
+                                    placeholder={managementTab === 'students' ? 'Search by name, email, or student number…' : managementTab === 'admins' ? 'Search by name, email, or position…' : 'Search by name or email…'}
                                     style={{
                                         border: 'none',
                                         background: 'transparent',
@@ -708,7 +708,7 @@ export default function SuperAdminDashboard() {
                                 <tbody>
                                     {accountsLoading ? (
                                         <tr>
-                                                <td colSpan={managementTab === 'super-admins' ? 7 : 6} className="empty-text">Loading {managementTab} records...</td>
+                                                <td colSpan={managementTab === 'super-admins' ? 7 : 6} className="empty-text">Loading {managementTab} records…</td>
                                         </tr>
                                     ) : filteredUsers.length === 0 ? (
                                         <tr>
@@ -984,7 +984,7 @@ export default function SuperAdminDashboard() {
                                         fontWeight: '600'
                                     }}
                                 >
-                                    {submittingAdmin ? 'Creating...' : 'Create Account'}
+                                    {submittingAdmin ? 'Creating…' : 'Create Account'}
                                 </button>
                             </div>
                         </form>
@@ -1027,7 +1027,7 @@ export default function SuperAdminDashboard() {
                         </label>)}
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                             <button type="button" onClick={() => setEditingAccount(null)}>Cancel</button>
-                            <button type="submit" disabled={savingAccount}>{savingAccount ? 'Saving...' : 'Save changes'}</button>
+                            <button type="submit" disabled={savingAccount}>{savingAccount ? 'Saving…' : 'Save changes'}</button>
                         </div>
                     </form>
                 </div>

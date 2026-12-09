@@ -605,7 +605,7 @@ export default function ManageSchedules() {
                                 size={28}
                                 className="schedule-spinning"
                             />
-                            <p>Loading schedules...</p>
+                            <p>Loading schedules…</p>
                         </div>
                     ) : error && schedules.length === 0 ? (
                         <div className="schedule-empty-state schedule-list-error">

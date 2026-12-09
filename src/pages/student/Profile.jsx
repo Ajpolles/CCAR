@@ -95,7 +95,7 @@ export default function Profile() {
         }
     };
 
-    if (loading) return <div className="dashboard-container"><p className="empty-text">Loading profile...</p></div>;
+    if (loading) return <div className="dashboard-container"><p className="empty-text">Loading profile…</p></div>;
     if (errorMsg) return <div className="dashboard-container"><p className="empty-text" style={{color: '#ef4444'}}>Error: {errorMsg}</p></div>;
     if (!profile) return <div className="dashboard-container"><p className="empty-text">Failed to load profile data.</p></div>;
 

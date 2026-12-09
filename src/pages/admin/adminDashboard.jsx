@@ -397,7 +397,7 @@ export default function AdminDashboard() {
                                 ) : (
                                     <tr>
                                         <td colSpan={appointmentFilter === 'all' ? 7 : 6} className="empty-text">
-                                            {loading ? 'Loading appointments...' : `No appointments found for ${appointmentFilter === 'today' ? 'today' : 'this criteria'}.`}
+                                            {loading ? 'Loading appointments…' : `No appointments found for ${appointmentFilter === 'today' ? 'today' : 'this criteria'}.`}
                                         </td>
                                     </tr>
                                 )}
@@ -558,7 +558,7 @@ export default function AdminDashboard() {
                                 ) : (
                                     <tr>
                                         <td colSpan="4" className="empty-text">
-                                            {loading ? 'Loading schedules...' : 'No upcoming schedules found.'}
+                                            {loading ? 'Loading schedules…' : 'No upcoming schedules found.'}
                                         </td>
                                     </tr>
                                 )}
@@ -596,7 +596,7 @@ export default function AdminDashboard() {
                                 ))
                             ) : (
                                 <p className="empty-text py-4">
-                                    {loading ? 'Loading recent activity...' : 'No recent activities found.'}
+                                    {loading ? 'Loading recent activity…' : 'No recent activities found.'}
                                 </p>
                             )}
                         </div>

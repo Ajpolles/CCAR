@@ -469,7 +469,7 @@ export default function ManageAppointments() {
                         disabled={loading}
                         style={{ padding: '6px 14px' }}
                     >
-                        <RefreshCw size={14} /> {loading ? 'Refreshing...' : 'Refresh List'}
+                        <RefreshCw size={14} /> {loading ? 'Refreshing…' : 'Refresh List'}
                     </button>
                 </div>
 
@@ -481,7 +481,7 @@ export default function ManageAppointments() {
                             type="text"
                             value={search}
                             onChange={e => setSearch(e.target.value)}
-                            placeholder="Search by student name or student number..."
+                            placeholder="Search by student name or student number…"
                             style={{ border: 'none', background: 'transparent', padding: '8px 0', fontSize: '0.85rem', color: '#1e293b', outline: 'none', width: '100%' }}
                         />
                     </div>
@@ -576,7 +576,7 @@ export default function ManageAppointments() {
                         <tbody>
                             {loading ? (
                                 <tr>
-                                    <td colSpan="7" className="empty-text">Loading appointments...</td>
+                                    <td colSpan="7" className="empty-text">Loading appointments…</td>
                                 </tr>
                             ) : filteredAppointments.length === 0 ? (
                                 <tr>
@@ -1065,7 +1065,7 @@ export default function ManageAppointments() {
                                     rows="3"
                                     value={consultForm.diagnosis_notes}
                                     onChange={e => setConsultForm({ ...consultForm, diagnosis_notes: e.target.value })}
-                                    placeholder="Enter diagnosis or findings..."
+                                    placeholder="Enter diagnosis or findings…"
                                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', resize: 'vertical' }}
                                 />
                             </div>
@@ -1084,7 +1084,7 @@ export default function ManageAppointments() {
                                     rows="4"
                                     value={consultForm.consultation_notes}
                                     onChange={e => setConsultForm({ ...consultForm, consultation_notes: e.target.value })}
-                                    placeholder="Enter treatment notes, prescriptions, or advice..."
+                                    placeholder="Enter treatment notes, prescriptions, or advice…"
                                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', resize: 'vertical' }}
                                 />
                             </div>
@@ -1103,7 +1103,7 @@ export default function ManageAppointments() {
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
                                 <button type="button" className="action-view-btn" style={{ background: '#94a3b8', color: 'white', borderColor: '#94a3b8', padding: '8px 16px' }} onClick={() => setConsultAppt(null)}>Cancel</button>
                                 <button type="submit" className="action-view-btn" style={{ background: '#10b981', color: 'white', borderColor: '#10b981', padding: '8px 16px' }} disabled={updatingId === consultAppt.id}>
-                                    {updatingId === consultAppt.id ? 'Saving...' : consultForm.finalize ? 'Finalize record' : 'Save draft'}
+                                    {updatingId === consultAppt.id ? 'Saving…' : consultForm.finalize ? 'Finalize record' : 'Save draft'}
                                 </button>
                             </div>
                         </form>
@@ -1152,7 +1152,7 @@ export default function ManageAppointments() {
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '16px' }}>
                                 <button type="button" className="action-view-btn" style={{ background: '#94a3b8', color: 'white', borderColor: '#94a3b8', padding: '8px 16px' }} onClick={() => setRescheduleAppt(null)}>Cancel</button>
                                 <button type="submit" className="action-view-btn" style={{ background: '#f59e0b', color: 'white', borderColor: '#f59e0b', padding: '8px 16px' }} disabled={updatingId === rescheduleAppt.id}>
-                                    {updatingId === rescheduleAppt.id ? 'Saving...' : 'Save New Schedule'}
+                                    {updatingId === rescheduleAppt.id ? 'Saving…' : 'Save New Schedule'}
                                 </button>
                             </div>
                         </form>
@@ -1174,7 +1174,7 @@ export default function ManageAppointments() {
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                             <button type="button" className="action-view-btn" style={{ background: '#94a3b8', color: 'white', borderColor: '#94a3b8', padding: '8px 16px' }} onClick={() => setCancelAppt(null)}>Keep Appointment</button>
                             <button type="button" className="action-view-btn" style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444', padding: '8px 16px' }} onClick={handleCancelSubmit} disabled={!cancelReason.trim() || updatingId === cancelAppt.id}>
-                                {updatingId === cancelAppt.id ? 'Cancelling...' : 'Yes, Cancel'}
+                                {updatingId === cancelAppt.id ? 'Cancelling…' : 'Yes, Cancel'}
                             </button>
                         </div>
                     </div>

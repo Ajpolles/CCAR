@@ -200,7 +200,7 @@ export default function PatientRecords() {
                         <div className="records-toolbar">
                             <div className="search-input-wrapper">
                                 <Search size={18} className="text-gray-400" />
-                                <input type="text" placeholder="Search student number..." value={searchId} onChange={e => setSearchId(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSearch()} />
+                                <input type="text" placeholder="Search student number…" value={searchId} onChange={e => setSearchId(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSearch()} />
                             </div>
                             <select className="filter-select" value={courseFilter} onChange={e => setCourseFilter(e.target.value)}>
                                 <option value="All Courses">All Courses</option><option value="BSCS">BSCS</option><option value="BSIT">BSIT</option><option value="BSN">BSN</option><option value="BSCE">BSCE</option><option value="BSBA">BSBA</option><option value="ACT-AD">ACT-AD</option>
@@ -225,7 +225,7 @@ export default function PatientRecords() {
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {loading ? (<tr><td colSpan="6" className="empty-text">Loading students...</td></tr>) : paginatedStudents.length > 0 ? (
+                                    {loading ? (<tr><td colSpan="6" className="empty-text">Loading students…</td></tr>) : paginatedStudents.length > 0 ? (
                                         paginatedStudents.map(student => (
                                             <tr key={student.id}>
                                                 <td><strong>{student.student_number || '—'}</strong></td>
@@ -303,7 +303,7 @@ export default function PatientRecords() {
                                 </thead>
                                 <tbody>
                                     {historyLoading ? (
-                                        <tr><td colSpan="3" className="empty-text">Loading medical history...</td></tr>
+                                        <tr><td colSpan="3" className="empty-text">Loading medical history…</td></tr>
                                     ) : studentHistory.length > 0 ? (
                                         studentHistory.map(appt => (
                                             <tr key={appt.id}>
