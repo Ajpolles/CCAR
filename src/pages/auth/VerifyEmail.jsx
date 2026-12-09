@@ -8,7 +8,7 @@ export default function VerifyEmail() {
     const { login } = useContext(AuthContext);
     const [searchParams] = useSearchParams();
     const challengeId = searchParams.get('challenge_id') || '';
-    const [code, setCode] = useState('');
+    const [code, setCode] = useState(searchParams.get('dev_code') || '');
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false);
@@ -47,7 +47,7 @@ export default function VerifyEmail() {
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Could not resend your code.');
             setMessage('A new verification code was sent to your email.');
-            setCode('');
+            setCode(data.dev_verification_code || '');
         } catch (requestError) {
             setError(requestError.message);
         } finally {

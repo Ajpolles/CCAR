@@ -143,7 +143,7 @@
 .sidebar-nav { padding: 16px 12px; gap: 5px; }
 .nav-item { min-height: 44px; padding: 10px 13px; border-radius: 9px; color: #c0d0d3; font-size: 13px; transition: background-color .16s ease, color .16s ease; }
 .nav-item:hover { background: rgba(255,255,255,.08); color: #fff; }
-.nav-item.active { border-left: 0; background: #23615f; color: #fff; box-shadow: inset 3px 0 #71c9ba; }
+.nav-item.active { border-left: 3px solid #71c9ba; background: #23615f; color: #fff; box-shadow: none; }
 .sidebar-footer { padding: 14px 18px; border-color: rgba(255,255,255,.1); }
 .logout-btn { min-height: 42px; color: #c0d0d3; }
 .logout-btn:hover { color: #ffb8b9; }
