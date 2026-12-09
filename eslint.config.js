@@ -18,4 +18,13 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
   },
+  {
+    // Frontend components execute derived values during render, so a
+    // use-before-declaration is a runtime TDZ ReferenceError. (Backend
+    // route closures run after module load and are intentionally exempt.)
+    files: ['src/**/*.{js,jsx}'],
+    rules: {
+      'no-use-before-define': ['error', { variables: true, functions: false, classes: false }],
+    },
+  },
 ])

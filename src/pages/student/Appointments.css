@@ -1,0 +1,331 @@
+/* Unified Student Appointments page — Doctor Selection screenshot theme:
+   clean white/light-gray surfaces, teal accents, rounded cards. */
+.doc-page {
+    background: #f7f8fa;
+    border-radius: 18px;
+    padding: 22px 22px 26px;
+    min-height: 100%;
+    color: #232946;
+}
+
+.doc-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin: 4px 6px 14px;
+}
+
+.doc-title { font-size: 1.55rem; font-weight: 700; margin: 0; color: #1c2138; flex: 1 1 auto; }
+
+.doc-topsearch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background: #ffffff;
+    border: 1px solid #e3e6ef;
+    border-radius: 999px;
+    padding: 10px 18px;
+    min-width: 240px;
+    flex: 0 1 360px;
+    color: #9aa1b5;
+    box-shadow: 0 1px 2px rgba(35, 41, 70, 0.04);
+}
+
+.doc-topsearch input { border: none; outline: none; background: transparent; width: 100%; font-size: 0.92rem; }
+
+.doc-iconbtn {
+    width: 42px; height: 42px; border-radius: 12px; flex: 0 0 42px;
+    border: 1px solid #e3e6ef; background: #ffffff; color: #5a648c;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.doc-iconbtn:hover { background: #f0fdfb; }
+
+.doc-userchip {
+    display: inline-flex; align-items: center; gap: 10px;
+    border: 1px solid #e3e6ef; background: #ffffff; border-radius: 999px;
+    padding: 5px 16px 5px 6px; cursor: pointer; color: inherit;
+}
+.doc-userchip:hover { background: #f0fdfb; }
+.doc-userchip-avatar {
+    width: 34px; height: 34px; border-radius: 50%; background: #c9d4f5; color: #3d4b85;
+    font-weight: 700; font-size: 0.78rem; display: inline-flex; align-items: center; justify-content: center;
+}
+.doc-userchip-text { display: grid; line-height: 1.15; text-align: left; }
+.doc-userchip-text small { color: #8a93b8; font-size: 0.7rem; }
+
+.doc-category-label { font-weight: 600; margin: 0 6px 10px; color: #2b3352; }
+
+.doc-chips-row { display: flex; align-items: center; gap: 8px; margin: 0 0 4px 2px; }
+.doc-chips-arrows { display: inline-flex; gap: 2px; flex: 0 0 auto; }
+.doc-chips-arrows button {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 1px solid #e3e6ef; background: #ffffff; color: #5a648c;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.doc-chips-arrows button:hover { background: #f0fdfb; }
+
+.doc-chips {
+    display: flex;
+    gap: 10px;
+    overflow-x: auto;
+    padding: 2px 2px 12px;
+    scrollbar-width: none;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.doc-chips::-webkit-scrollbar { display: none; }
+
+.doc-chip {
+    flex: 0 0 auto;
+    border: 1px solid #e0e4f0;
+    background: #ffffff;
+    color: #5a648c;
+    border-radius: 999px;
+    padding: 8px 16px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.doc-chip:hover { background: #f0fdfb; }
+.doc-chip-active { border-color: #12b5a5; color: #0b6e63; background: #e6fbf7; }
+.doc-chip-suggested { border-color: #5b7fe8; color: #2f54d8; background: #eef2fe; }
+.doc-chip-suggested.doc-chip-active { background: #dbe7fd; }
+
+.doc-layout { display: flex; gap: 18px; align-items: flex-start; }
+
+.doc-list-panel {
+    width: 300px;
+    flex: 0 0 300px;
+    max-height: calc(100vh - 210px);
+    overflow-y: auto;
+    background: #ffffff;
+    border: 1px solid #e6e8f0;
+    border-radius: 18px;
+    box-shadow: 0 2px 10px rgba(35, 41, 70, 0.05);
+    padding: 16px 14px;
+}
+
+.doc-list-title { font-weight: 600; margin: 2px 6px 12px; }
+
+.doc-card {
+    width: 100%;
+    text-align: left;
+    border: 1px solid #e6e8f0;
+    background: #ffffff;
+    border-radius: 16px;
+    padding: 14px;
+    cursor: pointer;
+    color: inherit;
+    display: grid;
+    gap: 4px;
+    margin-bottom: 10px;
+}
+
+.doc-card:hover { background: #f7fbfb; }
+.doc-card-selected { border-color: #12b5a5; box-shadow: 0 4px 14px rgba(18, 181, 165, 0.14); }
+
+.doc-card-head { display: flex; align-items: center; gap: 12px; }
+.doc-avatar {
+    width: 48px; height: 48px; border-radius: 14px; flex: 0 0 48px;
+    background: #dbe7fd; color: #3d4b85; font-weight: 700; font-size: 0.85rem;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.doc-card-name { font-weight: 700; font-size: 0.95rem; }
+.doc-card-spec { font-size: 0.8rem; color: #6b7396; }
+.doc-card-avail { font-size: 0.78rem; color: #0b6e63; font-weight: 600; margin-top: 6px; }
+.doc-card-none { font-size: 0.78rem; color: #8a93b8; margin-top: 6px; }
+
+.doc-profile {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: #ffffff;
+    border: 1px solid #e6e8f0;
+    border-radius: 18px;
+    box-shadow: 0 2px 10px rgba(35, 41, 70, 0.05);
+    padding: 22px;
+    display: grid;
+    gap: 14px;
+    max-height: calc(100vh - 210px);
+    overflow-y: auto;
+}
+
+.doc-profile-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.doc-profile-avatar {
+    width: 72px; height: 72px; border-radius: 18px; flex: 0 0 72px;
+    background: #dbe7fd; color: #3d4b85; font-weight: 700; font-size: 1.3rem;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.doc-profile-name { font-size: 1.35rem; font-weight: 700; margin: 0; }
+.doc-profile-spec { color: #6b7396; margin-top: 2px; }
+.doc-book-btn {
+    margin-left: auto;
+    background: #12b5a5;
+    color: #ffffff;
+    border: none;
+    border-radius: 999px;
+    padding: 12px 24px;
+    font-weight: 700;
+    font-size: 0.95rem;
+    cursor: pointer;
+}
+.doc-book-btn:hover { background: #0ea08f; }
+
+.doc-field-label { font-size: 0.78rem; color: #8a93b8; font-weight: 600; }
+.doc-field-value { font-weight: 600; }
+
+.doc-service-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.doc-service-chip {
+    border: 1px solid #e0e4f0; background: #f7f8fa; border-radius: 999px;
+    padding: 7px 14px; font-size: 0.82rem; font-weight: 600; color: #39406b; cursor: pointer;
+}
+.doc-service-chip-active { border-color: #12b5a5; background: #e6fbf7; color: #0b6e63; }
+
+.doc-concern { display: grid; gap: 6px; }
+.doc-concern input {
+    border: 1px solid #e0e4f0; border-radius: 12px; padding: 11px 14px;
+    font-size: 0.92rem; background: #ffffff; width: 100%;
+}
+.doc-concern-hint { font-size: 0.78rem; color: #8a93b8; }
+
+.doc-empty { padding: 12px 8px; color: #6b7396; font-size: 0.9rem; }
+
+.doc-tabs {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin: 20px 6px 14px;
+}
+
+.doc-tab {
+    border: 1px solid #e0e4f0;
+    background: #ffffff;
+    color: #5a648c;
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-size: 0.88rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.doc-tab:hover { background: #f0fdfb; }
+.doc-tab-active { border-color: #12b5a5; color: #0b6e63; background: #e6fbf7; }
+
+.doc-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1300;
+    background: rgba(35, 41, 70, 0.48);
+    backdrop-filter: blur(2px);
+    display: grid;
+    place-items: center;
+    padding: 18px;
+}
+
+.doc-modal {
+    width: min(760px, 100%);
+    max-height: 92vh;
+    margin-inline: auto;
+    background: #f7f8fa;
+    border-radius: 20px;
+    box-shadow: 0 22px 60px rgba(35, 41, 70, 0.28);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.doc-modal-head {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 12px;
+    padding: 18px 64px 16px;
+    background: #ffffff;
+    border-bottom: 1px solid #e6e8f0;
+    flex: 0 0 auto;
+}
+
+.doc-modal-head .doc-iconbtn {
+    position: absolute;
+    right: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+.doc-modal-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    padding: 14px 18px 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+/* Center the embedded booking form within the modal (scoped overrides only;
+   the standalone booking page keeps its original alignment). */
+.doc-modal-body .dashboard-container {
+    padding-top: 6px;
+    width: 100%;
+    max-width: 640px;
+    margin-inline: auto;
+}
+
+.doc-modal-body .form-card { margin-inline: auto; width: 100%; }
+
+.doc-modal-body .dashboard-header,
+.doc-modal-body .section-header,
+.doc-modal-body .section-card h3,
+.doc-modal-body .section-card h4 { text-align: center; }
+
+.doc-modal-body .appointment-form { align-items: stretch; }
+
+.doc-modal-body .form-group { align-items: center; text-align: center; }
+.doc-modal-body .form-group label { text-align: center; }
+.doc-modal-body .form-group input,
+.doc-modal-body .form-group select,
+.doc-modal-body .form-group textarea {
+    width: 100%;
+    max-width: 520px;
+    margin-inline: auto;
+    text-align: left;
+}
+
+/* Date and time controls sit in a narrower centered column. */
+.doc-modal-body .form-group input[type="date"],
+.doc-modal-body .form-group input[type="time"],
+.doc-modal-body .form-group select#time { max-width: 320px; text-align: center; }
+
+.doc-modal-body .form-group input[type="date"] { text-align: left; }
+
+.doc-modal-body .section-card { width: 100%; max-width: 560px; margin-inline: auto; }
+.doc-modal-body .section-card p,
+.doc-modal-body .section-card li { overflow-wrap: anywhere; }
+
+.doc-modal-body .submit-btn {
+    display: block;
+    width: min(420px, 100%);
+    margin: 20px auto 0;
+}
+
+.doc-modal-body .alert { text-align: center; }
+
+@media (max-width: 640px) {
+    .doc-modal-overlay { padding: 0; }
+    .doc-modal { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+    .doc-modal-body { padding: 10px 8px 20px; }
+    .doc-modal-head { padding: 16px 60px 14px 16px; }
+}
+
+@media (max-width: 900px) {
+    .doc-layout { flex-direction: column; }
+    .doc-list-panel { width: 100%; flex-basis: auto; max-height: 340px; }
+    .doc-profile { width: 100%; max-height: none; }
+    .doc-book-btn { margin-left: 0; }
+    .doc-page { padding: 16px 10px 20px; }
+}

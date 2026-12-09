@@ -47,24 +47,14 @@ after(async () => {
     await adminPool.end();
 });
 
-test('appointment list hides contact and clinical details until staff has an explicit view grant', async () => {
-    const restricted = await getAdminAppointments(pool, clinicAdminId);
-    assert.equal(restricted[0].can_view_sensitive_details, false);
-    assert.equal(restricted[0].student_email, null);
-    assert.equal(restricted[0].contact_number, null);
-    assert.equal(restricted[0].reason, null);
-    assert.equal(restricted[0].additional_information, null);
-
-    await pool.query(
-        `INSERT INTO staff_clinical_permissions (user_id, can_view_records, can_document)
-         VALUES ($1, TRUE, TRUE)`, [clinicAdminId]
-    );
-    const authorized = await getAdminAppointments(pool, clinicAdminId);
-    assert.equal(authorized[0].can_view_sensitive_details, true);
-    assert.equal(authorized[0].student_email, 'student@example.test');
-    assert.equal(authorized[0].contact_number, '555-0100');
-    assert.equal(authorized[0].reason, 'Sensitive consultation reason');
-    assert.deepEqual(authorized[0].additional_information, { symptom: 'private value' });
+test('any staff account sees student details for appointment review without an individual grant', async () => {
+    // No staff_clinical_permissions row exists for this staff member.
+    const appointments = await getAdminAppointments(pool, clinicAdminId);
+    assert.equal(appointments[0].can_view_sensitive_details, true);
+    assert.equal(appointments[0].student_email, 'student@example.test');
+    assert.equal(appointments[0].contact_number, '555-0100');
+    assert.equal(appointments[0].reason, 'Sensitive consultation reason');
+    assert.deepEqual(appointments[0].additional_information, { symptom: 'private value' });
 });
 
 test('clinical record reads create an audit entry without logging the record contents', async () => {

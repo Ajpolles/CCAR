@@ -6,7 +6,7 @@ import {
     Calendar, Clock, Users, XCircle, CheckCircle,
     Search, Eye, PlusCircle, FileText,
     ChevronRight, Activity, CalendarDays,
-    CalendarCheck, CalendarX, X
+    CalendarCheck, CalendarX, X, Stethoscope
 } from 'lucide-react';
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -196,6 +196,9 @@ export default function AdminDashboard() {
         totalAppointments: stats.totalAppointments ?? allAppointments.length,
         totalRecords: stats.totalRecords ?? 0,
         pending: allAppointments.filter(a => String(a.status).toLowerCase() === 'pending').length,
+        pendingAdvance: allAppointments.filter(a => String(a.status).toLowerCase() === 'pending' && a.additional_information?.request_kind === 'advance').length,
+        pendingNormal: allAppointments.filter(a => String(a.status).toLowerCase() === 'pending' && a.additional_information?.request_kind !== 'advance').length,
+        inConsultation: allAppointments.filter(a => String(a.status).toLowerCase() === 'in_consultation').length,
         confirmed: allAppointments.filter(a => String(a.status).toLowerCase() === 'confirmed').length,
         completed: allAppointments.filter(a => String(a.status).toLowerCase() === 'completed').length,
         cancelled: allAppointments.filter(a => ['cancelled', 'canceled'].includes(String(a.status).toLowerCase())).length,
@@ -313,6 +316,8 @@ export default function AdminDashboard() {
                 {[
                     { title: "Today's Appointments", value: dynamicStats.today ?? 0, icon: <CalendarDays size={20} className="text-blue" />, bg: 'bg-blue-light' },
                     { title: 'Pending Appointments', value: dynamicStats.pending ?? 0, icon: <Clock size={20} className="text-orange" />, bg: 'bg-orange-light' },
+                    { title: 'Pending Advance Requests', value: dynamicStats.pendingAdvance ?? 0, icon: <Clock size={20} className="text-orange" />, bg: 'bg-orange-light' },
+                    { title: 'In Consultation', value: dynamicStats.inConsultation ?? 0, icon: <Stethoscope size={20} className="text-blue" />, bg: 'bg-blue-light' },
                     { title: 'Confirmed Appointments', value: dynamicStats.confirmed ?? 0, icon: <CalendarCheck size={20} className="text-blue" />, bg: 'bg-blue-light' },
                     { title: 'Completed Appointments', value: dynamicStats.completed ?? 0, icon: <CheckCircle size={20} className="text-green" />, bg: 'bg-green-light' },
                     { title: 'Total Patients', value: dynamicStats.totalPatients ?? 0, icon: <Users size={20} className="text-purple" />, bg: 'bg-purple-light' },
@@ -374,7 +379,7 @@ export default function AdminDashboard() {
                                             {appointmentFilter === 'all' && <td>{formatDate(appt.appointment_date)}</td>}
                                             <td>{formatTime(appt.appointment_time)}</td>
                                             <td>{appt.student_name || 'Unknown Student'}</td>
-                                            <td>{appt.can_view_sensitive_details ? (appt.reason || 'No reason provided.') : 'Restricted'}</td>
+                                            <td>{appt.reason || 'No reason provided.'}</td>
                                             <td>
                                                 {[appt.admin_first_name, appt.admin_last_name].filter(Boolean).join(' ') || 'Unassigned'}
                                             </td>
@@ -637,7 +642,7 @@ export default function AdminDashboard() {
                                 </div>
                                 <div className="admin-modal-reason">
                                     <strong>Reason for Visit:</strong>
-                                    <p>{selectedAppointment.can_view_sensitive_details ? (selectedAppointment.reason || 'No reason provided.') : 'Restricted to authorized clinic staff.'}</p>
+                                    <p>{selectedAppointment.reason || 'No reason provided.'}</p>
                                 </div>
                             </div>
 

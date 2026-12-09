@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
+import { canonicalSpecialty } from '../../components/specialtyUtils';
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const blankException = { kind: 'break', staff_id: 'self', start_date: '', end_date: '', all_day: false, start_time: '', end_time: '', reason: '' };
@@ -16,6 +17,8 @@ export default function ManageClinicAvailability() {
     const [attendancePolicy, setAttendancePolicy] = useState({ self_checkin_enabled: false, timezone: '', opens_minutes_before: '', closes_minutes_after: '' });
     const [clinicalPermissions, setClinicalPermissions] = useState([]);
     const [consentPolicy, setConsentPolicy] = useState({ version: 1, disclaimer_text: '', required_documents: [], require_signature: false });
+    const [professionDisclaimers, setProfessionDisclaimers] = useState([]);
+    const [professionDrafts, setProfessionDrafts] = useState({});
     const [appointmentPolicy, setAppointmentPolicy] = useState({
         pending_requests_reserve_capacity: true, pending_expiration_minutes: '',
         max_active_appointments_per_student: '', student_cancellation_deadline_hours: '',
@@ -24,15 +27,16 @@ export default function ManageClinicAvailability() {
 
     const load = useCallback(async () => {
         const headers = { Authorization: `Bearer ${user?.token}` };
-        const [hoursResponse, exceptionResponse, attendanceResponse, clinicalResponse, policyResponse, consentResponse] = await Promise.all([
+        const [hoursResponse, exceptionResponse, attendanceResponse, clinicalResponse, policyResponse, consentResponse, professionResponse] = await Promise.all([
             apiFetch('/api/admin/clinic-hours', { headers }),
             apiFetch('/api/admin/schedule-exceptions', { headers }),
             apiFetch('/api/admin/attendance-policy', { headers }),
             user?.role === 'super_admin' ? apiFetch('/api/admin/clinical-permissions', { headers }) : Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })),
             apiFetch('/api/admin/appointment-policy', { headers }),
-            apiFetch('/api/admin/appointment-consent', { headers })
+            apiFetch('/api/admin/appointment-consent', { headers }),
+            apiFetch('/api/admin/profession-disclaimers', { headers })
         ]);
-        const [hoursData, exceptionData, attendanceData, clinicalData, policyData, consentData] = await Promise.all([hoursResponse.json(), exceptionResponse.json(), attendanceResponse.json(), clinicalResponse.json(), policyResponse.json(), consentResponse.json()]);
+        const [hoursData, exceptionData, attendanceData, clinicalData, policyData, consentData, professionData] = await Promise.all([hoursResponse.json(), exceptionResponse.json(), attendanceResponse.json(), clinicalResponse.json(), policyResponse.json(), consentResponse.json(), professionResponse.json().catch(() => [])]);
         if (!hoursResponse.ok || !exceptionResponse.ok || !attendanceResponse.ok || !clinicalResponse.ok || !policyResponse.ok || !consentResponse.ok) throw new Error(hoursData.error || exceptionData.error || attendanceData.error || clinicalData.error || policyData.error || consentData.error || 'Could not load clinic availability.');
         setHours(hoursData);
         setExceptions(exceptionData);
@@ -45,7 +49,27 @@ export default function ManageClinicAvailability() {
             student_cancellation_deadline_hours: policyData.student_cancellation_deadline_hours ?? '',
             clinic_timezone: policyData.clinic_timezone || '', reminder_offsets_text: (policyData.reminder_offsets_minutes || []).join(', '), reason: '' });
         setConsentPolicy({ ...consentData, documents_text: (consentData.required_documents || []).join('\n') });
+        if (professionResponse.ok && Array.isArray(professionData)) {
+            setProfessionDisclaimers(professionData);
+            setProfessionDrafts(Object.fromEntries(professionData.map(template => [template.profession_key, template.content])));
+        }
     }, [user?.token, user?.role]);
+
+    const saveProfessionDisclaimer = async (professionKey) => {
+        setError('');
+        setMessage('');
+        try {
+            const response = await apiFetch(`/api/admin/profession-disclaimers/${encodeURIComponent(professionKey)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify({ content: professionDrafts[professionKey] || '' })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'Could not save the profession disclaimer.');
+            setProfessionDisclaimers(items => items.map(item => item.profession_key === professionKey ? data : item));
+            setMessage(`${data.title} updated to version ${data.version}. Previously acknowledged appointments keep their original snapshot.`);
+        } catch (failure) { setError(failure.message); }
+    };
 
     useEffect(() => {
         let active = true;
@@ -193,6 +217,10 @@ export default function ManageClinicAvailability() {
         } catch (reason) { setError(reason.message); }
     };
 
+    const visibleProfessionTemplates = user?.role === 'super_admin'
+        ? professionDisclaimers
+        : professionDisclaimers.filter(template => template.profession_key === canonicalSpecialty(user?.position));
+
     return <div className="dashboard-container">
         <div className="dashboard-header"><h1>Clinic Availability</h1><p>Set weekly hours and record breaks, leave, closures, or other unavailable periods.</p></div>
         {error && <p className="alert alert-error" role="alert">{error}</p>}
@@ -242,6 +270,16 @@ export default function ManageClinicAvailability() {
                 <p>Current version: {consentPolicy.version}</p>
                 <button type="submit">Save disclaimer and documents</button>
             </form>
+        </section>
+        <section className="section-card form-card"><h2>Profession-specific disclaimers</h2>
+            <p>Shown in booking based on the selected doctor's profession (falling back to the general template). Saving creates a new version; earlier appointments keep the exact version they acknowledged.</p>
+            {visibleProfessionTemplates.length === 0 ? <p>{user?.role === 'super_admin' ? 'No profession disclaimer templates are configured yet.' : 'Your profession uses the general clinic disclaimer, which is managed by the Super Admin.'}</p> : visibleProfessionTemplates.map(template => (
+                <fieldset key={template.profession_key} style={{ margin: '14px 0', padding: 14, border: '1px solid #cbd5e1', borderRadius: 8 }}>
+                    <legend>{template.title} · {template.profession_key} · version {template.version}</legend>
+                    <div className="form-group"><label htmlFor={`profession-disclaimer-${template.profession_key}`}>Disclaimer content</label><textarea id={`profession-disclaimer-${template.profession_key}`} value={professionDrafts[template.profession_key] || ''} onChange={event => setProfessionDrafts(drafts => ({ ...drafts, [template.profession_key]: event.target.value }))} maxLength={10000} rows={5} required /></div>
+                    <button type="button" disabled={!(professionDrafts[template.profession_key] || '').trim()} onClick={() => saveProfessionDisclaimer(template.profession_key)}>Save new version</button>
+                </fieldset>
+            ))}
         </section>
         {user?.role === 'super_admin' && <section className="section-card"><h2>Clinical record access</h2>
             <p>Administrative roles do not grant clinical access. Assign access only to staff authorized by clinic policy; every change is audited.</p>

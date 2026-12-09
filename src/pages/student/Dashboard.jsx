@@ -10,6 +10,7 @@ export default function Dashboard() {
     const navigate = useNavigate();
     
     const [appointments, setAppointments] = useState([]);
+    const [notifications, setNotifications] = useState([]);
     const [recordsCount, setRecordsCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const [dashboardError, setDashboardError] = useState('');
@@ -45,6 +46,13 @@ export default function Dashboard() {
                 if (!recRes.ok) throw new Error(recordData?.error || 'Could not load medical history');
                 if (!Array.isArray(recordData)) throw new Error('Medical record response was invalid');
                 if (!cancelledRequest) { setAppointments(appointmentData); setRecordsCount(recordData.length); }
+                try {
+                    const notifRes = await apiFetch('/api/notifications?limit=5&offset=0', {
+                        headers: { 'Authorization': `Bearer ${user.token}` }
+                    });
+                    const notifData = await notifRes.json().catch(() => ({}));
+                    if (!cancelledRequest && notifRes.ok) setNotifications(Array.isArray(notifData.notifications) ? notifData.notifications : []);
+                } catch { /* notifications are supplementary; dashboard still loads */ }
             } catch (err) {
                 if (!cancelledRequest) setDashboardError(err.message || 'Failed to fetch dashboard data');
             } finally {
@@ -60,6 +68,9 @@ export default function Dashboard() {
             <div className="dashboard-header">
                 <h1>Welcome, {user?.name?.split(' ')[0] || 'Student'}!</h1>
                 <p>Here's your health center overview.</p>
+                <button type="button" className="submit-btn" style={{ marginTop: 12 }} onClick={() => navigate('/student/appointments?tab=book')}>
+                    Book an Appointment
+                </button>
             </div>
 
             {dashboardError && <p role="alert" style={{ color: '#b91c1c' }}>{dashboardError}</p>}
@@ -126,6 +137,60 @@ export default function Dashboard() {
                             </tbody>
                         </table>
                     </div>
+                    {upcomingAppt && <p style={{ padding: '0 20px 16px 20px', margin: 0 }}>
+                        {String(upcomingAppt.status).toLowerCase() === 'pending'
+                            ? 'Next step: wait for clinic staff to review this request. You will be notified of the decision.'
+                            : 'Next step: please arrive a few minutes early and bring any required documents.'}
+                    </p>}
+                </div>
+
+                <div className="section-card">
+                    <div className="section-header">
+                        <h3><Calendar size={18} className="text-green"/> Recent Notifications</h3>
+                        <button className="view-all" onClick={() => navigate('/student/notifications')}>
+                            View All →
+                        </button>
+                    </div>
+                    <div className="table-responsive">
+                        {notifications.length === 0 ? <p className="empty-text">No notifications yet.</p> : (
+                            <table className="clean-table">
+                                <thead><tr><th>Notification</th><th>Date</th></tr></thead>
+                                <tbody>
+                                    {notifications.map(item => (
+                                        <tr key={item.id}>
+                                            <td><strong>{item.title}</strong><div style={{ fontSize: '0.85rem', color: '#64748b' }}>{item.message}</div></td>
+                                            <td>{item.created_at ? new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
+                </div>
+
+                <div className="section-card">
+                    <div className="section-header">
+                        <h3><Clock size={18} className="text-green"/> Appointment History</h3>
+                        <button className="view-all" onClick={() => navigate('/student/appointments')}>
+                            View All →
+                        </button>
+                    </div>
+                    <div className="table-responsive">
+                        {appointments.length === 0 ? <p className="empty-text">No appointment history yet.</p> : (
+                            <table className="clean-table">
+                                <thead><tr><th>Date</th><th>Reason</th><th>Status</th></tr></thead>
+                                <tbody>
+                                    {[...appointments].sort((a, b) => appointmentDate(b) - appointmentDate(a)).slice(0, 4).map(item => (
+                                        <tr key={item.id}>
+                                            <td>{new Date(item.appointment_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</td>
+                                            <td>{item.reason}{item.additional_information?.request_kind === 'advance' ? ' (Advance request)' : ''}</td>
+                                            <td><span className={`status-badge ${String(item.status).toLowerCase() === 'confirmed' ? 'badge-confirmed' : 'badge-pending'}`}>{String(item.status || 'pending').replace(/_/g, ' ')}</span></td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
                 </div>
 
                 <div className="section-card">
@@ -133,7 +198,7 @@ export default function Dashboard() {
                         <h3><PlusSquare size={18} className="text-green"/> Quick Actions</h3>
                     </div>
                     <div className="quick-actions-list">
-                        <button className="quick-action-btn" onClick={() => navigate('/student/book-appointment')}>
+                        <button className="quick-action-btn" onClick={() => navigate('/student/appointments?tab=book')}>
                             <Calendar size={18} className="text-green" />
                             Book New Appointment
                         </button>

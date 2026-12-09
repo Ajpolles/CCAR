@@ -61,8 +61,8 @@ export default function Waitlist() {
         await load();
     };
 
-    return <div className="dashboard-container">
-        <div className="dashboard-header"><h1>Appointment Waitlist</h1><p>Save an appointment type and date/time range. A notice is not a reservation; regular booking rechecks availability.</p></div>
+    return <div>
+        <div className="dashboard-header"><h2 style={{ margin: '0 0 6px' }}>Appointment Waitlist</h2><p style={{ margin: 0 }}>Save an appointment type and date/time range. A notice is not a reservation; regular booking rechecks availability.</p></div>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
         {message && <p role="status" className="alert alert-success">{message}</p>}
         <section className="section-card"><h2>Join the waitlist</h2>
@@ -83,7 +83,7 @@ export default function Waitlist() {
                 {(item.preferred_start_time || item.preferred_end_time) && ` · ${String(item.preferred_start_time).slice(0, 5)}–${String(item.preferred_end_time).slice(0, 5)}`}
                 {item.offer_id && <div style={{ marginTop: 8 }}><p>A time opened: {item.offered_date} at {String(item.offered_time).slice(0, 5)} · {item.offer_status}</p>
                     {item.offer_status === 'notified' && <><button type="button" onClick={() => respond(item.offer_id, 'accepted')}>Accept notice</button>{' '}<button type="button" onClick={() => respond(item.offer_id, 'declined')}>Decline</button></>}
-                    {item.offer_status === 'accepted' && <Link to={`/student/book-appointment?appointment_type_id=${item.appointment_type_id}&date=${item.offered_date}&time=${String(item.offered_time).slice(0, 5)}`}>Continue with this offered time</Link>}
+                    {item.offer_status === 'accepted' && <Link to={`/student/appointments?appointment_type_id=${item.appointment_type_id}&date=${item.offered_date}&time=${String(item.offered_time).slice(0, 5)}&tab=book`}>Continue with this offered time</Link>}
                 </div>}
                 {['active', 'notified'].includes(item.status) && <button type="button" onClick={() => close(item.id)}>Close waitlist</button>}
             </article>)}

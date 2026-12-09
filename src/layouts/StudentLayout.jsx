@@ -1,7 +1,7 @@
 import { useContext } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
-import { LayoutDashboard, CalendarPlus, Calendar, FileText, User, LogOut, Bell, ListChecks } from 'lucide-react';
+import { LayoutDashboard, CalendarDays, FileText, User, LogOut, Bell } from 'lucide-react';
 import './layout.css';
 import '../pages/student/Dashboard.css';
 
@@ -17,14 +17,8 @@ export default function StudentLayout() {
                     <NavLink to="/student/dashboard" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
                         <LayoutDashboard size={20} /> Dashboard
                     </NavLink>
-                    <NavLink to="/student/book-appointment" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
-                        <CalendarPlus size={20} /> Book Appointment
-                    </NavLink>
                     <NavLink to="/student/appointments" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
-                        <Calendar size={20} /> My Appointments
-                    </NavLink>
-                    <NavLink to="/student/waitlist" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
-                        <ListChecks size={20} /> Waitlist
+                        <CalendarDays size={20} /> Appointments
                     </NavLink>
                     <NavLink to="/student/notifications" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
                         <Bell size={20} /> Notifications

@@ -15,6 +15,10 @@ export default function AdminLayout() {
     const [profileError, setProfileError] = useState('');
     const [profileMessage, setProfileMessage] = useState('');
     const [profileSaving, setProfileSaving] = useState(false);
+    const [passwordForm, setPasswordForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
+    const [passwordError, setPasswordError] = useState('');
+    const [passwordMessage, setPasswordMessage] = useState('');
+    const [passwordSaving, setPasswordSaving] = useState(false);
 
     const openProfile = async () => {
         setProfileOpen(true);
@@ -53,6 +57,32 @@ export default function AdminLayout() {
         }
     };
 
+    const changePassword = async (event) => {
+        event.preventDefault();
+        setPasswordError('');
+        setPasswordMessage('');
+        if (passwordForm.new_password !== passwordForm.confirm_password) {
+            setPasswordError('New passwords do not match');
+            return;
+        }
+        setPasswordSaving(true);
+        try {
+            const response = await apiFetch('/api/auth/change-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify({ current_password: passwordForm.current_password, new_password: passwordForm.new_password })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data?.error || 'Could not change password');
+            setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+            setPasswordMessage(data.message || 'Password changed successfully.');
+        } catch (error) {
+            setPasswordError(error.message || 'Could not change password');
+        } finally {
+            setPasswordSaving(false);
+        }
+    };
+
     return (
         <div className="app-layout">
             <aside className="sidebar" style={{ backgroundColor: '#0f172a' }}>
@@ -65,6 +95,9 @@ export default function AdminLayout() {
                     </NavLink>
                     <NavLink to="/admin/appointments" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
                         <CalendarCheck size={20} /> Appointments
+                    </NavLink>
+                    <NavLink to="/admin/calendar" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
+                        <CalendarDays size={20} /> Calendar
                     </NavLink>
                     <NavLink to="/admin/waiting-queue" className={({ isActive }) => isActive ? 'nav-item active' : 'nav-item'}>
                         <Users size={20} /> Waiting Queue
@@ -126,6 +159,21 @@ export default function AdminLayout() {
                                 <input required={field !== 'contact_number'} type={field === 'email' ? 'email' : 'text'} value={profileForm[field] ?? ''} onChange={event => setProfileForm({ ...profileForm, [field]: event.target.value })} />
                             </label>)}
                             <button type="submit" disabled={profileSaving}>{profileSaving ? 'Saving…' : 'Save profile'}</button>
+                        </form>
+                        <h3 style={{ marginTop: 18 }}>Change password</h3>
+                        {passwordError && <p role="alert" style={{ color: '#b91c1c' }}>{passwordError}</p>}
+                        {passwordMessage && <p role="status" style={{ color: '#166534' }}>{passwordMessage}</p>}
+                        <form onSubmit={changePassword} style={{ display: 'grid', gap: 10, marginTop: 10 }}>
+                            <label style={{ display: 'grid', gap: 4, textTransform: 'capitalize' }}>Current password
+                                <input type="password" autoComplete="current-password" required value={passwordForm.current_password} onChange={(e) => setPasswordForm(f => ({ ...f, current_password: e.target.value }))} />
+                            </label>
+                            <label style={{ display: 'grid', gap: 4, textTransform: 'capitalize' }}>New password
+                                <input type="password" autoComplete="new-password" required minLength={8} value={passwordForm.new_password} onChange={(e) => setPasswordForm(f => ({ ...f, new_password: e.target.value }))} />
+                            </label>
+                            <label style={{ display: 'grid', gap: 4, textTransform: 'capitalize' }}>Confirm new password
+                                <input type="password" autoComplete="new-password" required minLength={8} value={passwordForm.confirm_password} onChange={(e) => setPasswordForm(f => ({ ...f, confirm_password: e.target.value }))} />
+                            </label>
+                            <button type="submit" disabled={passwordSaving}>{passwordSaving ? 'Changing…' : 'Change password'}</button>
                         </form>
                     </> : !profileError && <p>Loading profile…</p>}
                 </section>

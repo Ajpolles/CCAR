@@ -19,7 +19,7 @@ export const buildStatusNotification = ({ status, appointment, appointmentType, 
     const schedule = `${appointment.appointment_date} at ${String(appointment.appointment_time).slice(0, 5)}`;
     const messages = {
         rejected: { title: 'Appointment request declined', message: `Your appointment request for ${schedule} was declined.${rejectionReason ? ` Clinic note: ${rejectionReason}` : ''}` },
-        cancelled: { title: 'Appointment cancelled', message: `Your appointment scheduled for ${schedule} was cancelled. Contact the clinic if you need help booking another time.` },
+        cancelled: { title: 'Appointment cancelled', message: `Your appointment scheduled for ${schedule} was cancelled.${rejectionReason ? ` Clinic note: ${rejectionReason}` : ''} Contact the clinic if you need help booking another time.` },
         in_consultation: { title: 'Consultation started', message: `Your consultation at ${schedule} has started. Please follow the clinic staff instructions.` },
         completed: { title: 'Appointment completed', message: [
             `Your appointment at ${schedule} is complete.`,

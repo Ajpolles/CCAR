@@ -22,7 +22,7 @@ export default function AppointmentReports() {
     const loadOptions = useCallback(async () => {
         const headers = { Authorization: `Bearer ${token}` };
         const [typesResponse, schedulesResponse] = await Promise.all([
-            apiFetch('/api/appointment-types', { headers }), apiFetch('/api/admin/schedules', { headers })
+            apiFetch('/api/admin/appointment-types', { headers }), apiFetch('/api/admin/schedules', { headers })
         ]);
         const [typesData, schedulesData] = await Promise.all([typesResponse.json(), schedulesResponse.json()]);
         if (!typesResponse.ok || !schedulesResponse.ok) throw new Error(typesData.error || schedulesData.error || 'Could not load report filters.');

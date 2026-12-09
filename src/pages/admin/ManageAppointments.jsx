@@ -58,9 +58,16 @@ export default function ManageAppointments() {
     const [dateFilter, setDateFilter] = useState('');
     const [appointmentTypeFilter, setAppointmentTypeFilter] = useState('all');
     const [recordFilter, setRecordFilter] = useState('all');
+    const [kindFilter, setKindFilter] = useState('all');
+    const [urgencyFilter, setUrgencyFilter] = useState('all');
+    const [cancelReason, setCancelReason] = useState('');
+    const [visitHistory, setVisitHistory] = useState([]);
+    const [studentDocuments, setStudentDocuments] = useState([]);
+    const [consentInfo, setConsentInfo] = useState(null);
 
     // Modals
     const [viewAppt, setViewAppt] = useState(null);
+    const [advanceScheduleId, setAdvanceScheduleId] = useState('');
     const [appointmentHistory, setAppointmentHistory] = useState([]);
     const [historyLoading, setHistoryLoading] = useState(false);
     const [informationRequests, setInformationRequests] = useState([]);
@@ -147,6 +154,8 @@ export default function ManageAppointments() {
         setDateFilter('');
         setAppointmentTypeFilter('all');
         setRecordFilter('all');
+        setKindFilter('all');
+        setUrgencyFilter('all');
     };
 
     const reviewRescheduleRequest = async (requestId, status, reason) => {
@@ -180,26 +189,39 @@ export default function ManageAppointments() {
         setAttendanceHistory([]);
         setAttendanceForm({ status: appointment.attendance_status || 'checked_in', reason: '' });
         setProposalForm({ schedule_id: '', date: '', time: '', message: '' });
+        setAdvanceScheduleId('');
+        setVisitHistory([]);
+        setStudentDocuments([]);
+        setConsentInfo(null);
         setHistoryLoading(true);
         try {
-            const [historyResponse, requestsResponse, proposalsResponse, schedulesResponse, attendanceResponse] = await Promise.all([
+            const [historyResponse, requestsResponse, proposalsResponse, schedulesResponse, attendanceResponse, visitResponse, documentsResponse, consentResponse] = await Promise.all([
                 apiFetch(`/api/admin/appointments/${appointment.id}/history`, { headers: { Authorization: `Bearer ${token}` } }),
                 apiFetch(`/api/admin/appointments/${appointment.id}/information-requests`, { headers: { Authorization: `Bearer ${token}` } }),
                 apiFetch(`/api/admin/appointments/${appointment.id}/schedule-proposals`, { headers: { Authorization: `Bearer ${token}` } }),
                 apiFetch('/api/admin/schedules', { headers: { Authorization: `Bearer ${token}` } }),
-                apiFetch(`/api/admin/appointments/${appointment.id}/attendance-history`, { headers: { Authorization: `Bearer ${token}` } })
+                apiFetch(`/api/admin/appointments/${appointment.id}/attendance-history`, { headers: { Authorization: `Bearer ${token}` } }),
+                apiFetch(`/api/admin/patient-records/${appointment.user_id}/history`, { headers: { Authorization: `Bearer ${token}` } }),
+                apiFetch(`/api/admin/patient-records/${appointment.user_id}/documents`, { headers: { Authorization: `Bearer ${token}` } }),
+                apiFetch(`/api/admin/appointments/${appointment.id}/consent`, { headers: { Authorization: `Bearer ${token}` } })
             ]);
-            const [historyData, requestsData, proposalsData, schedulesData, attendanceData] = await Promise.all([historyResponse.json(), requestsResponse.json(), proposalsResponse.json(), schedulesResponse.json(), attendanceResponse.json()]);
+            const [historyData, requestsData, proposalsData, schedulesData, attendanceData, visitData, documentsData, consentData] = await Promise.all([historyResponse.json(), requestsResponse.json(), proposalsResponse.json(), schedulesResponse.json(), attendanceResponse.json(), visitResponse.json(), documentsResponse.json(), consentResponse.json()]);
             if (!historyResponse.ok) throw new Error(historyData.error || 'Unable to load appointment history.');
             if (!requestsResponse.ok) throw new Error(requestsData.error || 'Unable to load information requests.');
             if (!proposalsResponse.ok) throw new Error(proposalsData.error || 'Unable to load schedule proposals.');
             if (!schedulesResponse.ok) throw new Error(schedulesData.error || 'Unable to load staff schedules.');
             if (!attendanceResponse.ok) throw new Error(attendanceData.error || 'Unable to load attendance history.');
+            if (!visitResponse.ok) throw new Error(visitData.error || 'Unable to load previous consultations.');
+            if (!documentsResponse.ok) throw new Error(documentsData.error || 'Unable to load student documents.');
+            if (!consentResponse.ok) throw new Error(consentData.error || 'Unable to load consent information.');
             setAppointmentHistory(historyData);
             setInformationRequests(requestsData);
             setScheduleProposals(proposalsData);
             setProposalSchedules(schedulesData.filter(schedule => schedule.is_available));
             setAttendanceHistory(attendanceData);
+            setVisitHistory(Array.isArray(visitData) ? visitData : []);
+            setStudentDocuments(Array.isArray(documentsData) ? documentsData : []);
+            setConsentInfo(consentData);
         } catch (error) {
             setError(error.message || 'Unable to load appointment history.');
         } finally {
@@ -231,7 +253,9 @@ export default function ManageAppointments() {
         }
     };
 
-    const updateStatus = async (id, status, reason) => {
+    const isAdvanceAppointment = appointment => appointment?.additional_information?.request_kind === 'advance';
+
+    const updateStatus = async (id, status, reason, scheduleId) => {
         setUpdatingId(id);
         setError('');
         setSuccessMsg('');
@@ -245,7 +269,7 @@ export default function ManageAppointments() {
                         'Content-Type': 'application/json',
                         Authorization: `Bearer ${user.token}`
                     },
-                    body: JSON.stringify({ status, ...(reason ? { reason } : {}) })
+                    body: JSON.stringify({ status, ...(reason ? { reason } : {}), ...(scheduleId ? { schedule_id: scheduleId } : {}) })
                 }
             );
 
@@ -253,6 +277,7 @@ export default function ManageAppointments() {
             if (!res.ok) throw new Error(data.error || 'Failed to update appointment.');
 
             setSuccessMsg(`Appointment status successfully updated to ${status}.`);
+            setViewAppt(current => (current && current.id === id ? { ...current, status } : current));
             await fetchAppointments();
             setTimeout(() => setSuccessMsg(''), 4000);
             return true;
@@ -339,9 +364,8 @@ export default function ManageAppointments() {
     };
 
     const handleCancelSubmit = async () => {
-        if (!cancelAppt) return;
-        await updateStatus(cancelAppt.id, 'cancelled');
-        setCancelAppt(null);
+        if (!cancelAppt || !cancelReason.trim()) return;
+        if (await updateStatus(cancelAppt.id, 'cancelled', cancelReason.trim())) setCancelAppt(null);
     };
 
     const filteredAppointments = appointments.filter(appt => {
@@ -358,12 +382,16 @@ export default function ManageAppointments() {
         const matchesStatus = statusFilter === 'all' || String(appt.status || '').toLowerCase() === statusFilter;
         const matchesDate = !dateFilter || String(appt.appointment_date || '').startsWith(dateFilter);
         const matchesType = appointmentTypeFilter === 'all' || (appt.appointment_type_name || 'Legacy appointment') === appointmentTypeFilter;
-        const matchesRecord = 
-            recordFilter === 'all' || 
-            (recordFilter === 'with' && appt.has_medical_record) || 
+        const matchesRecord =
+            recordFilter === 'all' ||
+            (recordFilter === 'with' && appt.has_medical_record) ||
             (recordFilter === 'without' && !appt.has_medical_record);
+        const matchesKind = kindFilter === 'all' ||
+            (kindFilter === 'advance' ? appt.additional_information?.request_kind === 'advance' : appt.additional_information?.request_kind !== 'advance');
+        const matchesUrgency = urgencyFilter === 'all' ||
+            (urgencyFilter === 'urgent' ? appt.additional_information?.urgency === 'urgent' : appt.additional_information?.urgency !== 'urgent');
 
-        return matchesSearch && matchesStatus && matchesDate && matchesType && matchesRecord;
+        return matchesSearch && matchesStatus && matchesDate && matchesType && matchesRecord && matchesKind && matchesUrgency;
     });
     const appointmentTypes = [...new Set(appointments.map(appt => appt.appointment_type_name || 'Legacy appointment'))].sort();
 
@@ -501,6 +529,28 @@ export default function ManageAppointments() {
                         <option value="without">No Medical Record</option>
                     </select>
 
+                    <select
+                        aria-label="Filter by request kind"
+                        value={kindFilter}
+                        onChange={e => setKindFilter(e.target.value)}
+                        style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontSize: '0.85rem', color: '#334155', outline: 'none' }}
+                    >
+                        <option value="all">All Request Types</option>
+                        <option value="normal">Normal Bookings</option>
+                        <option value="advance">Advance Requests</option>
+                    </select>
+
+                    <select
+                        aria-label="Filter by urgency"
+                        value={urgencyFilter}
+                        onChange={e => setUrgencyFilter(e.target.value)}
+                        style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontSize: '0.85rem', color: '#334155', outline: 'none' }}
+                    >
+                        <option value="all">All Urgency Levels</option>
+                        <option value="urgent">Urgent</option>
+                        <option value="routine">Not Urgent</option>
+                    </select>
+
                     <button
                         type="button"
                         onClick={handleClearFilters}
@@ -545,9 +595,10 @@ export default function ManageAppointments() {
                                                 <div style={{ fontWeight: '600', color: '#1e293b' }}>{appt.student_name || 'Unknown Student'}</div>
                                                 <div style={{ fontSize: '0.75rem', color: '#64748b' }}>{appt.school_id || 'No ID'}</div>
                                                         <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{appt.reference_number}</div>
+                                                {isAdvanceAppointment(appt) && <div style={{ marginTop: 4 }}><span className="status-badge badge-pending" style={{ fontSize: '0.65rem' }}>Advance request</span></div>}
                                             </td>
                                             <td style={{ maxWidth: '220px', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                                                {appt.can_view_sensitive_details ? (appt.reason || 'No reason provided.') : 'Restricted'}
+                                                {appt.reason || 'No reason provided.'}
                                             </td>
                                             <td>
                                                 {appt.has_medical_record ? (
@@ -575,10 +626,10 @@ export default function ManageAppointments() {
                                                                 type="button"
                                                                 className="action-view-btn"
                                                                 style={{ background: '#3b82f6', color: 'white', borderColor: '#3b82f6' }}
-                                                                onClick={() => updateStatus(appt.id, 'confirmed')}
+                                                                onClick={() => isAdvanceAppointment(appt) ? openAppointment(appt) : updateStatus(appt.id, 'confirmed')}
                                                                 disabled={updatingId === appt.id}
                                                             >
-                                                                Confirm
+                                                                Accept
                                                             </button>
                                                             <button
                                                                 type="button"
@@ -601,20 +652,20 @@ export default function ManageAppointments() {
                                                                 onClick={() => { setRejectAppt(appt); setRejectionReason(''); }}
                                                                 disabled={updatingId === appt.id}
                                                             >
-                                                                Reject
+                                                                Refuse
                                                             </button>
                                                             <button
                                                                 type="button"
                                                                 className="action-view-btn"
                                                                 style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444' }}
-                                                                onClick={() => setCancelAppt(appt)}
+                                                                onClick={() => { setCancelAppt(appt); setCancelReason(''); }}
                                                             >
                                                                 Cancel
                                                             </button>
                                                         </>
                                                     )}
 
-                                                    {appt.can_view_sensitive_details && ['confirmed', 'in_consultation'].includes(status) && (
+                                                    {['confirmed', 'in_consultation'].includes(status) && (
                                                         <>
                                                             <button
                                                                 type="button"
@@ -651,7 +702,7 @@ export default function ManageAppointments() {
                                                                 type="button"
                                                                 className="action-view-btn"
                                                                 style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444' }}
-                                                                onClick={() => setCancelAppt(appt)}
+                                                                onClick={() => { setCancelAppt(appt); setCancelReason(''); }}
                                                             >
                                                                 Cancel
                                                             </button></>}
@@ -718,11 +769,11 @@ export default function ManageAppointments() {
                                 <h4 style={{ margin: '0 0 8px 0', color: '#3b82f6', fontSize: '0.95rem' }}>Student Information</h4>
                                 <div><strong>Name:</strong> {viewAppt.student_name}</div>
                                 <div><strong>Student Number:</strong> {viewAppt.school_id}</div>
-                                <div><strong>Course:</strong> {viewAppt.course || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
-                                <div><strong>Year Level:</strong> {viewAppt.year_level || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
-                                <div><strong>Section:</strong> {viewAppt.section || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
-                                <div><strong>Email:</strong> {viewAppt.student_email || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
-                                <div><strong>Contact:</strong> {viewAppt.contact_number || (viewAppt.can_view_sensitive_details ? '—' : 'Restricted')}</div>
+                                <div><strong>Course:</strong> {viewAppt.course || '—'}</div>
+                                <div><strong>Year Level:</strong> {viewAppt.year_level || '—'}</div>
+                                <div><strong>Section:</strong> {viewAppt.section || '—'}</div>
+                                <div><strong>Email:</strong> {viewAppt.student_email || '—'}</div>
+                                <div><strong>Contact:</strong> {viewAppt.contact_number || '—'}</div>
                             </div>
 
                             <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
@@ -731,17 +782,55 @@ export default function ManageAppointments() {
                                 <div><strong>Date:</strong> {formatDate(viewAppt.appointment_date)}</div>
                                 <div><strong>Time:</strong> {formatTime(viewAppt.appointment_time)}</div>
                                 <div><strong>Status:</strong> <span style={{ textTransform: 'capitalize', fontWeight: 'bold' }}>{viewAppt.status}</span></div>
-                                {viewAppt.can_view_sensitive_details && <div><strong>Medical Record:</strong> {viewAppt.has_medical_record ? 'With Medical Record' : 'No Medical Record'}</div>}
+                                <div><strong>Medical Record:</strong> {viewAppt.has_medical_record ? 'With Medical Record' : 'No Medical Record'}</div>
                                 <div><strong>Created At:</strong> {viewAppt.created_at ? new Date(viewAppt.created_at).toLocaleString() : '—'}</div>
                             </div>
                         </div>
 
                         <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong style={{ display: 'block', marginBottom: '4px', color: '#374151' }}>Reason for Appointment:</strong>
-                            <p style={{ margin: 0, color: '#4b5563', whiteSpace: 'pre-wrap' }}>{viewAppt.can_view_sensitive_details ? (viewAppt.reason || 'No reason provided.') : 'Restricted to authorized clinic staff.'}</p>
+                            <p style={{ margin: 0, color: '#4b5563', whiteSpace: 'pre-wrap' }}>{viewAppt.reason || 'No reason provided.'}</p>
                         </div>
 
-                        {viewAppt.can_view_sensitive_details && <section aria-label="Appointment review history" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                        {viewAppt.status === 'pending' && <section aria-label="Review appointment request" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                            <strong>Review this appointment request</strong>
+                            {isAdvanceAppointment(viewAppt) && <>
+                                <p style={{ margin: '8px 0' }}><span className="status-badge badge-pending">Advance request — not yet confirmed</span></p>
+                                <p style={{ margin: '4px 0' }}>Preferred: {String(viewAppt.appointment_date).slice(0, 10)} at {String(viewAppt.appointment_time).slice(0, 5)}{viewAppt.additional_information.preferred_end_time ? `–${String(viewAppt.additional_information.preferred_end_time).slice(0, 5)}` : ''}</p>
+                                {viewAppt.additional_information.alternative_date && <p style={{ margin: '4px 0' }}>Alternative preference: {viewAppt.additional_information.alternative_date}{viewAppt.additional_information.alternative_time ? ` at ${String(viewAppt.additional_information.alternative_time).slice(0, 5)}` : ''}</p>}
+                                {viewAppt.additional_information.urgency === 'urgent' && <p style={{ margin: '4px 0' }}>Urgency: Urgent concern</p>}
+                                <label htmlFor="advance-schedule" style={{ display: 'grid', gap: 4, marginTop: 8 }}>Clinic schedule on the preferred date (required to accept directly)
+                                    <select id="advance-schedule" value={advanceScheduleId} onChange={event => setAdvanceScheduleId(event.target.value)}>
+                                        <option value="">Choose a schedule on {String(viewAppt.appointment_date).slice(0, 10)}</option>
+                                        {proposalSchedules.filter(schedule => String(schedule.available_date).slice(0, 10) === String(viewAppt.appointment_date).slice(0, 10)).map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.admin_first_name} {schedule.admin_last_name} · {String(schedule.start_time).slice(0, 5)}–{String(schedule.end_time).slice(0, 5)}</option>)}
+                                    </select>
+                                </label>
+                                <p style={{ margin: '4px 0' }}>No matching schedule yet? Use “Propose an alternative schedule” below instead of accepting directly.</p>
+                            </>}
+                            <p style={{ margin: '8px 0' }}>Accept to confirm the appointment, or refuse it with a reason the student will see. The decision is recorded with your account.</p>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                                <button
+                                    type="button"
+                                    className="action-view-btn"
+                                    style={{ background: '#3b82f6', color: 'white', borderColor: '#3b82f6' }}
+                                    disabled={updatingId === viewAppt.id || (isAdvanceAppointment(viewAppt) && !advanceScheduleId)}
+                                    onClick={() => updateStatus(viewAppt.id, 'confirmed', undefined, isAdvanceAppointment(viewAppt) ? advanceScheduleId : undefined)}
+                                >
+                                    {updatingId === viewAppt.id ? 'Saving…' : 'Accept appointment'}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="action-view-btn"
+                                    style={{ background: '#64748b', color: 'white', borderColor: '#64748b' }}
+                                    disabled={updatingId === viewAppt.id}
+                                    onClick={() => { setRejectAppt(viewAppt); setRejectionReason(''); }}
+                                >
+                                    Refuse appointment
+                                </button>
+                            </div>
+                        </section>}
+
+                        <section aria-label="Appointment review history" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Review history</strong>
                             {historyLoading ? <p role="status">Loading history…</p> : appointmentHistory.length === 0 ? <p>No history available.</p> : appointmentHistory.map(item => (
                                 <div key={item.id} style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, marginTop: 8 }}>
@@ -750,7 +839,41 @@ export default function ManageAppointments() {
                                     <small>{new Date(item.created_at).toLocaleString()}</small>
                                 </div>
                             ))}
-                        </section>}
+                        </section>
+
+                        <section aria-label="Medical history and documents" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                            <strong>Medical history &amp; supporting documents</strong>
+                            {viewAppt.additional_information?.urgency === 'urgent' && <p style={{ margin: '8px 0' }}>Urgency: Urgent concern</p>}
+                            <p style={{ margin: '8px 0 4px 0' }}><strong>Consent:</strong> {consentInfo?.acknowledged
+                                ? `Acknowledged (policy version ${consentInfo.policy_version}${consentInfo.has_signature ? ', signed' : ''})${Array.isArray(consentInfo.required_documents_snapshot) && consentInfo.required_documents_snapshot.length ? ` — required documents: ${consentInfo.required_documents_snapshot.join(', ')}` : ''}`
+                                : 'No consent acknowledgment recorded for this appointment.'}</p>
+                            <p style={{ margin: '8px 0 4px 0' }}><strong>Previous consultations:</strong></p>
+                            {visitHistory.length === 0 ? <p style={{ margin: '4px 0' }}>No previous appointments.</p> : visitHistory.slice(0, 6).map(item => (
+                                <div key={item.id} style={{ borderTop: '1px solid #e2e8f0', paddingTop: 6, marginTop: 6 }}>
+                                    <span>{String(item.appointment_date).slice(0, 10)} · {String(item.status || '').replace(/_/g, ' ')} · {item.reason || ''}</span>
+                                    {item.diagnosis_notes && <p style={{ margin: '4px 0' }}>Diagnosis notes: {item.diagnosis_notes}</p>}
+                                    {item.consultation_notes && <p style={{ margin: '4px 0' }}>Consultation notes: {item.consultation_notes}</p>}
+                                </div>
+                            ))}
+                            <p style={{ margin: '10px 0 4px 0' }}><strong>Supporting documents:</strong></p>
+                            {studentDocuments.length === 0 ? <p style={{ margin: '4px 0' }}>No supporting documents uploaded.</p> : studentDocuments.map(doc => (
+                                <div key={doc.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #e2e8f0', paddingTop: 6, marginTop: 6 }}>
+                                    <span>{doc.file_name} ({Math.round((doc.size_bytes || 0) / 1024)} KB)</span>
+                                    <button type="button" className="action-view-btn" onClick={async () => {
+                                        try {
+                                            const response = await apiFetch(`/api/admin/patient-documents/${doc.id}/download`, { headers: { Authorization: `Bearer ${token}` } });
+                                            if (!response.ok) throw new Error((await response.json()).error || 'Could not download document.');
+                                            const url = URL.createObjectURL(await response.blob());
+                                            const link = window.document.createElement('a');
+                                            link.href = url;
+                                            link.download = doc.file_name;
+                                            link.click();
+                                            URL.revokeObjectURL(url);
+                                        } catch (err) { setError(err.message); }
+                                    }}>Download</button>
+                                </div>
+                            ))}
+                        </section>
 
                         <section aria-label="Attendance" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Attendance</strong>
@@ -775,7 +898,7 @@ export default function ManageAppointments() {
                             </form>
                         </section>
 
-                        {viewAppt.can_view_sensitive_details && <section aria-label="Student information requests" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                        <section aria-label="Student information requests" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Request information from student</strong>
                             {informationRequests.map(item => <div key={item.id} style={{ borderTop: '1px solid #e2e8f0', paddingTop: 8, marginTop: 8 }}>
                                 <div><strong>{item.status === 'answered' ? 'Answered' : 'Awaiting reply'}:</strong> {item.question}</div>
@@ -807,7 +930,7 @@ export default function ManageAppointments() {
                                 <textarea id="appointment-information-question" value={informationQuestion} onChange={event => setInformationQuestion(event.target.value)} maxLength={1000} rows={3} required />
                                 <button type="submit" disabled={!informationQuestion.trim() || informationSaving}>{informationSaving ? 'Sending…' : 'Send request'}</button>
                             </form>}
-                        </section>}
+                        </section>
 
                         <section aria-label="Alternative schedule proposals" style={{ background: '#f8fafc', padding: '14px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
                             <strong>Propose an alternative schedule</strong>
@@ -866,13 +989,13 @@ export default function ManageAppointments() {
                             if (await reviewRescheduleRequest(rejectRequest.id, 'rejected', rejectionReason.trim())) setRejectRequest(null);
                         } else if (await updateStatus(rejectAppt.id, 'rejected', rejectionReason.trim())) setRejectAppt(null);
                     }} style={{ background: '#fff', borderRadius: 12, width: '100%', maxWidth: 480, padding: 24, display: 'grid', gap: 12 }}>
-                        <h3 id="reject-appointment-title" style={{ margin: 0 }}>{rejectRequest ? 'Reject reschedule request' : 'Reject appointment request'}</h3>
+                        <h3 id="reject-appointment-title" style={{ margin: 0 }}>{rejectRequest ? 'Refuse reschedule request' : 'Refuse appointment request'}</h3>
                         <p style={{ margin: 0 }}>Write a short explanation the student can see.</p>
                         <label htmlFor="appointment-rejection-reason">Reason</label>
                         <textarea id="appointment-rejection-reason" value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} maxLength={1000} rows={4} required />
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                             <button type="button" onClick={() => { setRejectAppt(null); setRejectRequest(null); }}>Keep request</button>
-                            <button type="submit" disabled={!rejectionReason.trim() || updatingId === (rejectRequest?.id ?? rejectAppt?.id)}>Reject request</button>
+                            <button type="submit" disabled={!rejectionReason.trim() || updatingId === (rejectRequest?.id ?? rejectAppt?.id)}>Refuse request</button>
                         </div>
                     </form>
                 </div>
@@ -1042,12 +1165,15 @@ export default function ManageAppointments() {
                 <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1200, padding: '16px' }}>
                     <div style={{ background: '#fff', borderRadius: '12px', width: '100%', maxWidth: '450px', padding: '24px', boxShadow: '0 10px 25px rgba(0,0,0,0.15)' }}>
                         <h3 style={{ margin: '0 0 12px 0', color: '#ef4444', fontSize: '1.15rem' }}>Confirm Appointment Cancellation</h3>
-                        <p style={{ margin: '0 0 20px 0', color: '#4b5563', fontSize: '0.9rem' }}>
+                        <p style={{ margin: '0 0 12px 0', color: '#4b5563', fontSize: '0.9rem' }}>
                             Are you sure you want to cancel the appointment for <strong>{cancelAppt.student_name}</strong> ({cancelAppt.school_id}) scheduled on {formatDate(cancelAppt.appointment_date)}? This action cannot be undone.
                         </p>
+                        <label htmlFor="appointment-cancellation-reason" style={{ display: 'grid', gap: 6, marginBottom: 16 }}>Cancellation reason (required, shown to the student)
+                            <textarea id="appointment-cancellation-reason" value={cancelReason} onChange={event => setCancelReason(event.target.value)} maxLength={1000} rows={3} required />
+                        </label>
                         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
                             <button type="button" className="action-view-btn" style={{ background: '#94a3b8', color: 'white', borderColor: '#94a3b8', padding: '8px 16px' }} onClick={() => setCancelAppt(null)}>Keep Appointment</button>
-                            <button type="button" className="action-view-btn" style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444', padding: '8px 16px' }} onClick={handleCancelSubmit} disabled={updatingId === cancelAppt.id}>
+                            <button type="button" className="action-view-btn" style={{ background: '#ef4444', color: 'white', borderColor: '#ef4444', padding: '8px 16px' }} onClick={handleCancelSubmit} disabled={!cancelReason.trim() || updatingId === cancelAppt.id}>
                                 {updatingId === cancelAppt.id ? 'Cancelling...' : 'Yes, Cancel'}
                             </button>
                         </div>

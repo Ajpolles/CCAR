@@ -64,16 +64,17 @@ test('fresh schema contains current CCAR consent, notification, and document str
         'clinic_appointment_consent_policy',
         'appointment_consent_acknowledgments', 'appointment_consent_policies',
         'appointment_consent_policy_versions', 'appointment_consent_document_requirements',
-        'appointment_consent_policy_audit', 'notification_email_outbox', 'patient_documents'
+        'appointment_consent_policy_audit', 'notification_email_outbox', 'patient_documents',
+        'password_reset_tokens', 'profession_disclaimer_templates'
     ];
     for (const table of requiredTables) assert.ok(tables.has(table), `missing table ${table}`);
-    assert.equal(tables.size, 34, 'fresh schema should have 34 application tables after OTP removal');
+    assert.equal(tables.size, 36, 'fresh schema should have 36 application tables after OTP removal');
 
     const columns = await freshPool.query(
         `SELECT table_name, column_name FROM information_schema.columns
          WHERE table_schema=current_schema()`
     );
-    assert.equal(columns.rowCount, 323, 'fresh schema should contain all 323 application columns after OTP removal');
+    assert.equal(columns.rowCount, 338, 'fresh schema should contain all 338 application columns after OTP removal');
     const columnNames = new Set(columns.rows.map(row => `${row.table_name}.${row.column_name}`));
     for (const column of [
         'appointment_consent_policies.appointment_type_id',

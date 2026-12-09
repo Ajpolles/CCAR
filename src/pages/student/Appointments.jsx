@@ -1,527 +1,294 @@
-import { apiFetch } from '../../services/api';
-import { useEffect, useState, useContext, useCallback } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Bell, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
-import { Calendar as CalendarIcon, Eye, X, Search } from 'lucide-react';
-import './Dashboard.css';
+import { apiFetch } from '../../services/api';
+import { canonicalSpecialty, suggestSpecialties } from '../../components/specialtyUtils';
+import BookAppointment from './BookAppointment';
+import StudentCalendarPage from './Calendar';
+import WaitlistSection from './Waitlist';
+import './Appointments.css';
 
-export default function Appointments() {
+const initials = (name) => String(name || '?').split(/\s+/).map(part => part.charAt(0)).slice(0, 2).join('').toUpperCase();
+const weekdayOf = (dateKey) => new Date(`${dateKey}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short' });
+const prettyDate = (dateKey) => new Date(`${dateKey}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+
+export default function StudentAppointmentsPage() {
     const { user } = useContext(AuthContext);
-    const [appointments, setAppointments] = useState([]);
+    const [searchParams, setSearchParams] = useSearchParams();
+    const navigate = useNavigate();
+    const chipsRef = useRef(null);
+    const bookingDirtyRef = useRef(false);
+    const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'find');
+    const [doctors, setDoctors] = useState([]);
+    const [schedules, setSchedules] = useState([]);
+    const [types, setTypes] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [selectedAppt, setSelectedAppt] = useState(null);
-    const [cancelling, setCancelling] = useState(false);
-    const [actionMessage, setActionMessage] = useState({ text: '', type: '' });
-    const [history, setHistory] = useState([]);
-    const [historyLoading, setHistoryLoading] = useState(false);
-    const [informationRequests, setInformationRequests] = useState([]);
-    const [informationResponses, setInformationResponses] = useState({});
-    const [informationSaving, setInformationSaving] = useState(null);
-    const [scheduleProposals, setScheduleProposals] = useState([]);
-    const [proposalSaving, setProposalSaving] = useState(null);
-    const [attendance, setAttendance] = useState(null);
-    const [attendancePolicy, setAttendancePolicy] = useState({ self_checkin_enabled: false });
-    const [checkingIn, setCheckingIn] = useState(false);
-    const [rescheduleRequests, setRescheduleRequests] = useState([]);
-    const [rescheduleTarget, setRescheduleTarget] = useState(null);
-    const [scheduleOptions, setScheduleOptions] = useState([]);
-    const [rescheduleForm, setRescheduleForm] = useState({ schedule_id: '', appointment_time: '', reason: '' });
-    const [rescheduleSaving, setRescheduleSaving] = useState(false);
-    const [withdrawingRequest, setWithdrawingRequest] = useState(null);
+    const [error, setError] = useState('');
     const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState('all');
-    const token = user?.token;
-
-    const fetchAppointments = useCallback(async () => {
-        try {
-            const res = await apiFetch('/api/appointments', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            if (res.ok) {
-                const data = await res.json();
-                setAppointments(data);
-            }
-        } catch {
-            console.error("Failed to fetch appointments");
-        } finally {
-            setLoading(false);
-        }
-    }, [token]);
+    const [concern, setConcern] = useState('');
+    const [category, setCategory] = useState('All');
+    const [selectedDoctorId, setSelectedDoctorId] = useState(null);
+    const [selectedTypeId, setSelectedTypeId] = useState('');
 
     useEffect(() => {
-        // The appointment request synchronizes this history page with the API.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        fetchAppointments();
-    }, [fetchAppointments]);
+        let active = true;
+        Promise.resolve().then(async () => {
+            try {
+                const headers = { Authorization: `Bearer ${user?.token}` };
+                const [doctorsRes, typesRes, schedulesRes] = await Promise.all([
+                    apiFetch('/api/doctors', { headers }),
+                    apiFetch('/api/appointment-types', { headers }),
+                    apiFetch('/api/schedules', { headers }).catch(() => null)
+                ]);
+                const doctorsData = await doctorsRes.json().catch(() => ({}));
+                const typesData = await typesRes.json().catch(() => ({}));
+                const schedulesData = schedulesRes?.ok ? await schedulesRes.json().catch(() => []) : [];
+                if (!doctorsRes.ok) throw new Error(doctorsData.error || 'Could not load doctors.');
+                if (!typesRes.ok) throw new Error(typesData.error || 'Could not load appointment types.');
+                if (!active) return;
+                const doctorRows = (Array.isArray(doctorsData) ? doctorsData : []).map(doctor => ({
+                    ...doctor,
+                    specialty: canonicalSpecialty(doctor.position) || 'Clinic Staff'
+                }));
+                setDoctors(doctorRows);
+                setSchedules(Array.isArray(schedulesData) ? schedulesData : []);
+                setTypes(Array.isArray(typesData) ? typesData : []);
+                setSelectedDoctorId(current => current ?? doctorRows[0]?.id ?? null);
+            } catch (err) {
+                if (active) setError(err.message || 'Could not load doctors.');
+            } finally {
+                if (active) setLoading(false);
+            }
+        });
+        return () => { active = false; };
+    }, [user?.token]);
 
-    const handleCancelAppointment = async (apptId) => {
-        if (!window.confirm('Are you sure you want to cancel this appointment?')) return;
-        setCancelling(true);
-        setActionMessage({ text: '', type: '' });
-        try {
-            const res = await apiFetch(`/api/appointments/${apptId}/cancel`, {
-                method: 'PATCH',
-                headers: { 'Authorization': `Bearer ${user.token}` }
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Failed to cancel appointment');
-            setActionMessage({ text: 'Appointment cancelled successfully.', type: 'success' });
-            setSelectedAppt(null);
-            await fetchAppointments();
-        } catch (err) {
-            setActionMessage({ text: err.message, type: 'error' });
-        } finally {
-            setCancelling(false);
-        }
+    const categories = useMemo(() => {
+        const present = [...new Set(doctors.map(doctor => doctor.specialty))].sort();
+        return ['All', ...present, 'Other / Not Sure'];
+    }, [doctors]);
+
+    const suggestions = useMemo(() => suggestSpecialties(concern), [concern]);
+
+    const visibleDoctors = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        const canonical = new Set(['General Medicine', 'Dentistry', 'Psychology', 'Pediatrics', 'Dermatology', 'Ophthalmology', 'Orthopedics', 'Traumatology', 'Anesthesiology', 'Cardiology', 'Pulmonology', 'Obstetrics and Gynecology']);
+        return doctors.filter(doctor => {
+            const matchesSearch = !q || `${doctor.name} ${doctor.specialty} ${doctor.position || ''}`.toLowerCase().includes(q);
+            const matchesCategory = category === 'All'
+                || (category === 'Other / Not Sure' ? !canonical.has(doctor.specialty) : doctor.specialty === category);
+            return matchesSearch && matchesCategory;
+        });
+    }, [doctors, search, category]);
+
+    const selectedDoctor = visibleDoctors.find(doctor => doctor.id === selectedDoctorId) || visibleDoctors[0] || null;
+
+    const selectedDoctorSchedule = useMemo(() => {
+        if (!selectedDoctor) return null;
+        const own = schedules.filter(schedule => String(schedule.user_id) === String(selectedDoctor.id));
+        if (!own.length) return null;
+        const dayOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        const weekdays = [...new Set(own.map(schedule => weekdayOf(schedule.available_date)))].sort((a, b) => dayOrder.indexOf(a) - dayOrder.indexOf(b));
+        const starts = own.map(schedule => String(schedule.start_time).slice(0, 5)).sort();
+        const ends = own.map(schedule => String(schedule.end_time).slice(0, 5)).sort();
+        return `${weekdays.join(', ')} · ${starts[0]}–${ends[ends.length - 1]}`;
+    }, [schedules, selectedDoctor]);
+
+    const bookWithDoctor = () => {
+        const params = new URLSearchParams();
+        if (selectedDoctor?.id) params.set('doctor_id', String(selectedDoctor.id));
+        if (selectedTypeId) params.set('appointment_type_id', selectedTypeId);
+        params.set('tab', 'book');
+        bookingDirtyRef.current = false;
+        setSearchParams(params);
+        setActiveTab('book');
     };
 
-    const getStatusClass = (status) => {
-        const s = String(status).toLowerCase();
-        if (s === 'pending') return 'badge-pending';
-        if (s === 'confirmed' || s === 'checked_in') return 'badge-confirmed';
-        if (s === 'in_consultation') return 'badge-pending';
-        if (s === 'completed') return 'badge-completed';
-        if (s === 'cancelled' || s === 'rejected' || s === 'no_show') return 'badge-cancelled';
-        return 'badge-default';
-    };
+    const closeBooking = useCallback(() => {
+        if (bookingDirtyRef.current && !window.confirm('Discard the booking details you entered?')) return;
+        bookingDirtyRef.current = false;
+        setActiveTab('find');
+        setSearchParams({}, { replace: true });
+    }, [setSearchParams]);
 
-    const formatStatusLabel = (status) => {
-        if (!status) return 'Unknown';
-        return String(status).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-    };
-    const filteredAppointments = appointments.filter(appt => {
-        const query = search.trim().toLowerCase();
-        const matchesSearch = [appt.reference_number, appt.reason, appt.status, appt.appointment_date].some(value => String(value || '').toLowerCase().includes(query));
-        return matchesSearch && (statusFilter === 'all' || String(appt.status || '').toLowerCase() === statusFilter);
-    });
+    useEffect(() => {
+        if (activeTab !== 'book') return;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        const onKey = (event) => { if (event.key === 'Escape') closeBooking(); };
+        window.addEventListener('keydown', onKey);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            window.removeEventListener('keydown', onKey);
+        };
+    }, [activeTab, closeBooking]);
 
     return (
-        <div className="dashboard-container">
-            <div className="dashboard-header">
-                <h1>My Appointments</h1>
-                <p>View and track the status of your clinic consultation requests.</p>
+        <div className="doc-page">
+            <div className="doc-header">
+                <h1 className="doc-title">Book Appointment</h1>
+                <label className="doc-topsearch">
+                    <Search size={16} />
+                    <input aria-label="Search doctors or specialists" placeholder="Search doctors or specialist…" value={search} onChange={event => setSearch(event.target.value)} />
+                </label>
+                <button type="button" className="doc-iconbtn" aria-label="Notifications" onClick={() => navigate('/student/notifications')}><Bell size={18} /></button>
+                <button type="button" className="doc-userchip" onClick={() => navigate('/student/profile')}>
+                    <span className="doc-userchip-avatar">{initials(user?.name)}</span>
+                    <span className="doc-userchip-text"><strong>{user?.name || 'Student'}</strong><small>Patient</small></span>
+                </button>
             </div>
 
-            {actionMessage.text && (
-                <div style={{
-                    padding: '12px 16px',
-                    borderRadius: '8px',
-                    marginBottom: '16px',
-                    fontWeight: '500',
-                    backgroundColor: actionMessage.type === 'success' ? '#dcfce7' : '#fee2e2',
-                    color: actionMessage.type === 'success' ? '#166534' : '#dc2626'
-                }}>
-                    {actionMessage.text}
-                </div>
-            )}
-
-            <div className="section-card">
-                <div className="section-header">
-                    <h3><CalendarIcon size={18} className="text-blue"/> Appointment History</h3>
-                </div>
-                <div style={{ display: 'flex', gap: 10, padding: '12px 16px', flexWrap: 'wrap' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 220 }}><Search size={16} /><input aria-label="Search appointments" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search date, status, or reason" /></label>
-                    <select aria-label="Filter appointments by status" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}><option value="all">All statuses</option>{['pending', 'confirmed', 'checked_in', 'in_consultation', 'completed', 'cancelled', 'rejected', 'no_show'].map(status => <option key={status} value={status}>{formatStatusLabel(status)}</option>)}</select>
-                    <button type="button" onClick={() => { setSearch(''); setStatusFilter('all'); }}>Clear filters</button>
-                </div>
-                
-                <div className="table-responsive">
-                    <table className="clean-table">
-                        <thead>
-                            <tr>
-                                <th>Reference</th>
-                                <th>Appointment Type</th>
-                                <th>Date</th>
-                                <th>Time</th>
-                                <th>Reason for Visit</th>
-                                <th>Status</th>
-                                <th>Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {loading ? (
-                                <tr><td colSpan="7" className="empty-text">Loading appointments...</td></tr>
-                            ) : filteredAppointments.length === 0 ? (
-                                <tr><td colSpan="7" className="empty-text">{appointments.length ? 'No appointments match these filters.' : 'You have no appointment history. Book a new appointment to get started.'}</td></tr>
-                            ) : (
-                                filteredAppointments.map((appt) => (
-                                    <tr key={appt.id}>
-                                        <td>{appt.reference_number}</td>
-                                        <td>{appt.appointment_type_name || 'Legacy appointment'}</td>
-                                        <td style={{ fontWeight: '500' }}>
-                                            {new Date(appt.appointment_date).toLocaleDateString('en-US', { 
-                                                year: 'numeric', month: 'short', day: 'numeric' 
-                                            })}
-                                        </td>
-                                        <td>{appt.appointment_time}</td>
-                                        <td style={{ maxWidth: '300px' }}>{appt.reason}</td>
-                                        <td>
-                                            <span className={`status-badge ${getStatusClass(appt.status)}`}>
-                                                {formatStatusLabel(appt.status)}
-                                            </span>
-                                        </td>
-                                        <td>
-                                            <button 
-                                                type="button" 
-                                                className="action-view-btn"
-                                                onClick={async () => {
-                                                    setSelectedAppt(appt);
-                                                    setHistory([]);
-                                                    setRescheduleRequests([]);
-                                                    setInformationRequests([]);
-                                                    setInformationResponses({});
-                                                    setScheduleProposals([]);
-                                                    setAttendance(null);
-                                                    setHistoryLoading(true);
-                                                    try {
-                                                        const response = await apiFetch(`/api/appointments/${appt.id}/history`, { headers: { Authorization: `Bearer ${token}` } });
-                                                        const data = await response.json();
-                                                        if (!response.ok) throw new Error(data.error || 'Could not load appointment history.');
-                                                        setHistory(data);
-                                                        const requestResponse = await apiFetch(`/api/appointments/${appt.id}/reschedule-requests`, { headers: { Authorization: `Bearer ${token}` } });
-                                                        const requests = await requestResponse.json();
-                                                        if (!requestResponse.ok) throw new Error(requests.error || 'Could not load reschedule requests.');
-                                                        setRescheduleRequests(requests);
-                                                        const informationResponse = await apiFetch(`/api/appointments/${appt.id}/information-requests`, { headers: { Authorization: `Bearer ${token}` } });
-                                                        const informationData = await informationResponse.json();
-                                                        if (!informationResponse.ok) throw new Error(informationData.error || 'Could not load information requests.');
-                                                        setInformationRequests(informationData);
-                                                        const proposalResponse = await apiFetch(`/api/appointments/${appt.id}/schedule-proposals`, { headers: { Authorization: `Bearer ${token}` } });
-                                                        const proposals = await proposalResponse.json();
-                                                        if (!proposalResponse.ok) throw new Error(proposals.error || 'Could not load schedule proposals.');
-                                                        setScheduleProposals(proposals);
-                                                        const [attendanceResponse, policyResponse] = await Promise.all([
-                                                            apiFetch(`/api/appointments/${appt.id}/attendance`, { headers: { Authorization: `Bearer ${token}` } }),
-                                                            apiFetch('/api/attendance-policy', { headers: { Authorization: `Bearer ${token}` } })
-                                                        ]);
-                                                        const [attendanceData, policyData] = await Promise.all([attendanceResponse.json(), policyResponse.json()]);
-                                                        if (!attendanceResponse.ok) throw new Error(attendanceData.error || 'Could not load attendance.');
-                                                        if (!policyResponse.ok) throw new Error(policyData.error || 'Could not load check-in settings.');
-                                                        setAttendance(attendanceData.attendance);
-                                                        setAttendancePolicy(policyData);
-                                                    } catch (error) {
-                                                        setActionMessage({ text: error.message, type: 'error' });
-                                                    } finally {
-                                                        setHistoryLoading(false);
-                                                    }
-                                                }}
-                                            >
-                                                <Eye size={14} /> Details
-                                            </button>
-                                        </td>
-                                    </tr>
-                                ))
-                            )}
-                        </tbody>
-                    </table>
-                </div>
+            <p className="doc-category-label">Category</p>
+            <div className="doc-chips-row">
+            <div className="doc-chips" ref={chipsRef} role="group" aria-label="Specialty categories">
+                {categories.map(item => (
+                    <button
+                        type="button"
+                        key={item}
+                        className={`doc-chip${category === item ? ' doc-chip-active' : ''}${suggestions.includes(item) && concern.trim() ? ' doc-chip-suggested' : ''}`}
+                        onClick={() => setCategory(item)}
+                    >{item}</button>
+                ))}
+            </div>
+            <span className="doc-chips-arrows">
+                <button type="button" aria-label="Scroll categories left" onClick={() => chipsRef.current?.scrollBy({ left: -220, behavior: 'smooth' })}><ChevronLeft size={16} /></button>
+                <button type="button" aria-label="Scroll categories right" onClick={() => chipsRef.current?.scrollBy({ left: 220, behavior: 'smooth' })}><ChevronRight size={16} /></button>
+            </span>
             </div>
 
-            {/* Appointment Details Modal */}
-            {selectedAppt && (
-                <div style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    backgroundColor: 'rgba(0,0,0,0.5)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    zIndex: 1000,
-                    padding: '16px'
-                }}>
-                    <div style={{
-                        backgroundColor: '#fff',
-                        borderRadius: '12px',
-                        width: '100%',
-                        maxWidth: '520px',
-                        padding: '24px',
-                        boxShadow: '0 10px 25px rgba(0,0,0,0.15)'
-                    }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid #e2e8f0', paddingBottom: '12px' }}>
-                            <h3 style={{ margin: 0, fontSize: '1.2rem', color: '#0f172a' }}>Appointment Details</h3>
-                            <button
-                                type="button"
-                                onClick={() => setSelectedAppt(null)}
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
-                            >
-                                <X size={20} />
-                            </button>
+            <div className="doc-layout">
+                <aside className="doc-list-panel">
+                    <p className="doc-list-title">Choose Doctor</p>
+                    {error && <p role="alert" style={{ color: '#b91c1c', padding: '0 8px' }}>{error}</p>}
+                    {loading && <p className="doc-empty" role="status">Loading doctors…</p>}
+                    {!loading && visibleDoctors.length === 0 && (
+                        <p className="doc-empty">No doctors match this search. Try another category or clear the search.</p>
+                    )}
+                    {visibleDoctors.map(doctor => (
+                        <button
+                            type="button"
+                            key={doctor.id}
+                            className={`doc-card${doctor.id === selectedDoctor?.id ? ' doc-card-selected' : ''}`}
+                            onClick={() => setSelectedDoctorId(doctor.id)}
+                        >
+                            <span className="doc-card-head">
+                                <span className="doc-avatar">{initials(doctor.name)}</span>
+                                <span>
+                                    <span className="doc-card-name">{doctor.name}</span>
+                                    <br />
+                                    <span className="doc-card-spec">{doctor.specialty}</span>
+                                </span>
+                            </span>
+                            {doctor.next_available_date
+                                ? <span className="doc-card-avail">Next available: {weekdayOf(doctor.next_available_date)}, {prettyDate(doctor.next_available_date).split(', ').slice(1).join(', ')}</span>
+                                : <span className="doc-card-none">No published schedules yet — advance requests welcome</span>}
+                        </button>
+                    ))}
+                </aside>
+
+                <section className="doc-profile" aria-label="Selected doctor profile">
+                    {selectedDoctor ? <>
+                        <div className="doc-profile-head">
+                            <span className="doc-profile-avatar">{initials(selectedDoctor.name)}</span>
+                            <span>
+                                <h2 className="doc-profile-name">{selectedDoctor.name}</h2>
+                                <div className="doc-profile-spec">{selectedDoctor.specialty}</div>
+                            </span>
+                            <button type="button" className="doc-book-btn" onClick={bookWithDoctor}>Book an Appointment</button>
                         </div>
 
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '0.9rem', marginBottom: '20px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <span style={{ color: '#64748b', fontWeight: '500' }}>Reference</span>
-                                <span style={{ fontWeight: '600', color: '#0f172a' }}>{selectedAppt.reference_number}</span>
-                            </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <span style={{ color: '#64748b', fontWeight: '500' }}>Date &amp; Time</span>
-                                <span style={{ fontWeight: '600', color: '#0f172a' }}>
-                                    {new Date(selectedAppt.appointment_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at {selectedAppt.appointment_time}
+                        <div className="doc-concern">
+                            <label htmlFor="health-concern" className="doc-field-label">Describe your concern (optional)</label>
+                            <input
+                                id="health-concern"
+                                placeholder="e.g. toothache, skin rash, anxiety, fever…"
+                                value={concern}
+                                onChange={event => setConcern(event.target.value)}
+                            />
+                            {concern.trim() && (
+                                <span className="doc-concern-hint" role="status">
+                                    {suggestions.length
+                                        ? <>Suggested specialties: <strong>{suggestions.join(' or ')}</strong>. This is only a suggestion to help you choose — not a diagnosis. You can pick any doctor or category.</>
+                                        : 'No specific specialty matches that description yet — browsing all doctors may help.'}
                                 </span>
-                            </div>
-
-                            <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <strong style={{ display: 'block', marginBottom: '8px' }}>Appointment history</strong>
-                                {historyLoading ? <span role="status">Loading history…</span> : history.length === 0 ? <span>No history available.</span> : history.map(item => (
-                                    <div key={item.id} style={{ padding: '6px 0', borderTop: '1px solid #e2e8f0' }}>
-                                        <span>{item.event_type === 'rescheduled' ? `Rescheduled to ${item.metadata?.to_date || ''} at ${String(item.metadata?.to_time || '').slice(0, 5)}` : formatStatusLabel(item.new_status)}</span>
-                                        <span style={{ color: '#64748b' }}> · {new Date(item.created_at).toLocaleString()}</span>
-                                        {item.reason && <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>{item.reason}</p>}
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <strong style={{ display: 'block', marginBottom: '8px' }}>Rescheduling requests</strong>
-                                {rescheduleRequests.length === 0 ? <span>No reschedule requests.</span> : rescheduleRequests.map(item => (
-                                    <div key={item.id} style={{ padding: '6px 0', borderTop: '1px solid #e2e8f0' }}>
-                                        <span>{formatStatusLabel(item.status)} · {String(item.requested_date).slice(0, 10)} at {String(item.requested_time).slice(0, 5)}</span>
-                                        {item.review_reason && <p style={{ margin: '4px 0 0' }}>{item.review_reason}</p>}
-                                        {item.status === 'pending' && <button type="button" disabled={withdrawingRequest === item.id} onClick={async () => {
-                                            setWithdrawingRequest(item.id);
-                                            try {
-                                                const response = await apiFetch(`/api/appointments/${selectedAppt.id}/reschedule-requests/${item.id}/cancel`, { method: 'PATCH', headers: { Authorization: `Bearer ${token}` } });
-                                                const data = await response.json();
-                                                if (!response.ok) throw new Error(data.error || 'Could not withdraw reschedule request.');
-                                                setRescheduleRequests(items => items.map(request => request.id === item.id ? data.request : request));
-                                                setActionMessage({ text: data.message, type: 'success' });
-                                            } catch (error) {
-                                                setActionMessage({ text: error.message, type: 'error' });
-                                            } finally {
-                                                setWithdrawingRequest(null);
-                                            }
-                                        }}>{withdrawingRequest === item.id ? 'Withdrawing…' : 'Withdraw request'}</button>}
-                                    </div>
-                                ))}
-                            </div>
-
-                            <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <strong style={{ display: 'block', marginBottom: '8px' }}>Clinic information requests</strong>
-                                {informationRequests.length === 0 ? <span>No information requests.</span> : informationRequests.map(item => <div key={item.id} style={{ padding: '8px 0', borderTop: '1px solid #e2e8f0' }}>
-                                    <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}><strong>Question:</strong> {item.question}</p>
-                                    {item.response ? <p style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap' }}><strong>Your response:</strong> {item.response}</p> : <form onSubmit={async event => {
-                                        event.preventDefault();
-                                        setInformationSaving(item.id);
-                                        try {
-                                            const response = await apiFetch(`/api/appointments/${selectedAppt.id}/information-requests/${item.id}`, {
-                                                method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                                                body: JSON.stringify({ response: informationResponses[item.id] || '' })
-                                            });
-                                            const data = await response.json();
-                                            if (!response.ok) throw new Error(data.error || 'Could not send your response.');
-                                            setInformationRequests(items => items.map(request => request.id === item.id ? data.request : request));
-                                            setActionMessage({ text: 'Your response was sent to the clinic.', type: 'success' });
-                                        } catch (error) {
-                                            setActionMessage({ text: error.message, type: 'error' });
-                                        } finally {
-                                            setInformationSaving(null);
-                                        }
-                                    }} style={{ display: 'grid', gap: 6, marginTop: 8 }}>
-                                        <label htmlFor={`information-response-${item.id}`}>Your response</label>
-                                        <textarea id={`information-response-${item.id}`} value={informationResponses[item.id] || ''} onChange={event => setInformationResponses(values => ({ ...values, [item.id]: event.target.value }))} maxLength={2000} rows={3} required />
-                                        <button type="submit" disabled={informationSaving === item.id || !(informationResponses[item.id] || '').trim()}>{informationSaving === item.id ? 'Sending…' : 'Send response'}</button>
-                                    </form>}
-                                </div>)}
-                            </div>
-
-                            <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <strong style={{ display: 'block', marginBottom: '8px' }}>Alternative appointment times</strong>
-                                {scheduleProposals.length === 0 ? <span>No alternatives proposed.</span> : scheduleProposals.map(item => <div key={item.id} style={{ padding: '8px 0', borderTop: '1px solid #e2e8f0' }}>
-                                    <div><strong>{formatStatusLabel(item.status)}:</strong> {new Date(`${item.proposed_date}T00:00:00`).toLocaleDateString()} at {item.proposed_time}</div>
-                                    {item.message && <p style={{ margin: '4px 0', whiteSpace: 'pre-wrap' }}>{item.message}</p>}
-                                    {item.status === 'pending' && <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                                        <button type="button" disabled={proposalSaving === item.id} onClick={async () => {
-                                            setProposalSaving(item.id);
-                                            try {
-                                                const response = await apiFetch(`/api/appointments/${selectedAppt.id}/schedule-proposals/${item.id}`, {
-                                                    method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                                                    body: JSON.stringify({ decision: 'accepted' })
-                                                });
-                                                const data = await response.json();
-                                                if (!response.ok) throw new Error(data.error || 'Could not accept the proposed time.');
-                                                setScheduleProposals(items => items.map(proposal => proposal.id === item.id ? data.proposal : proposal));
-                                                setSelectedAppt(current => current?.id === selectedAppt.id ? {
-                                                    ...current, appointment_date: item.proposed_date, appointment_time: item.proposed_time, schedule_id: item.schedule_id
-                                                } : current);
-                                                setActionMessage({ text: 'The proposed appointment time is confirmed.', type: 'success' });
-                                                await fetchAppointments();
-                                            } catch (error) {
-                                                setActionMessage({ text: error.message, type: 'error' });
-                                                if (error.message.includes('proposal expired')) setScheduleProposals(items => items.map(proposal => proposal.id === item.id ? { ...proposal, status: 'expired' } : proposal));
-                                            } finally {
-                                                setProposalSaving(null);
-                                            }
-                                        }}>{proposalSaving === item.id ? 'Saving…' : 'Accept'}</button>
-                                        <button type="button" disabled={proposalSaving === item.id} onClick={async () => {
-                                            setProposalSaving(item.id);
-                                            try {
-                                                const response = await apiFetch(`/api/appointments/${selectedAppt.id}/schedule-proposals/${item.id}`, {
-                                                    method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                                                    body: JSON.stringify({ decision: 'rejected' })
-                                                });
-                                                const data = await response.json();
-                                                if (!response.ok) throw new Error(data.error || 'Could not decline the proposed time.');
-                                                setScheduleProposals(items => items.map(proposal => proposal.id === item.id ? data.proposal : proposal));
-                                            } catch (error) {
-                                                setActionMessage({ text: error.message, type: 'error' });
-                                            } finally {
-                                                setProposalSaving(null);
-                                            }
-                                        }}>Decline</button>
-                                    </div>}
-                                    {item.response_reason && <p style={{ margin: '4px 0' }}>{item.response_reason}</p>}
-                                </div>)}
-                            </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <span style={{ color: '#64748b', fontWeight: '500' }}>Current Status</span>
-                                <span className={`status-badge ${getStatusClass(selectedAppt.status)}`}>
-                                    {formatStatusLabel(selectedAppt.status)}
-                                </span>
-                            </div>
-
-                            <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <strong>Attendance:</strong> {attendance?.status?.replace(/_/g, ' ') || 'Not checked in'}
-                                {attendance?.checked_in_at && <div>Checked in {new Date(attendance.checked_in_at).toLocaleString()}</div>}
-                            </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <span style={{ color: '#64748b', fontWeight: '500' }}>Appointment Type</span>
-                                <span style={{ fontWeight: '600', color: '#0f172a' }}>{selectedAppt.appointment_type_name || 'Legacy appointment'}</span>
-                            </div>
-
-                            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <span style={{ color: '#64748b', fontWeight: '500' }}>Attending Staff</span>
-                                <span style={{ fontWeight: '600', color: '#0f172a' }}>
-                                    {[selectedAppt.admin_first_name, selectedAppt.admin_last_name].filter(Boolean).join(' ') || 'Assigned on arrival'}
-                                </span>
-                            </div>
-
-                            <div style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <span style={{ display: 'block', color: '#64748b', fontWeight: '500', marginBottom: '6px' }}>Reason for Visit:</span>
-                                <p style={{ margin: 0, color: '#1e293b', whiteSpace: 'pre-wrap' }}>{selectedAppt.reason || 'None specified'}</p>
-                            </div>
-                            {Object.entries(selectedAppt.additional_information || {}).map(([field, value]) => <div key={field} style={{ padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px' }}>
-                                <span style={{ display: 'block', color: '#64748b', fontWeight: '500', marginBottom: '6px' }}>{field.replace(/[_-]/g, ' ')}:</span>
-                                <p style={{ margin: 0, color: '#1e293b', whiteSpace: 'pre-wrap' }}>{value}</p>
-                            </div>)}
+                            )}
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                            {String(selectedAppt.status).toLowerCase() === 'confirmed' && !attendance && attendancePolicy.self_checkin_enabled && (
-                                <button type="button" disabled={checkingIn} onClick={async () => {
-                                    setCheckingIn(true);
-                                    setActionMessage({ text: '', type: '' });
-                                    try {
-                                        const response = await apiFetch(`/api/appointments/${selectedAppt.id}/check-in`, {
-                                            method: 'POST', headers: { Authorization: `Bearer ${token}` }
-                                        });
-                                        const data = await response.json();
-                                        if (!response.ok) throw new Error(data.error || 'Could not check in.');
-                                        setAttendance(data.attendance);
-                                        setActionMessage({ text: 'You are checked in. Your appointment status was not changed.', type: 'success' });
-                                    } catch (error) {
-                                        setActionMessage({ text: error.message, type: 'error' });
-                                    } finally {
-                                        setCheckingIn(false);
-                                    }
-                                }}>{checkingIn ? 'Checking in…' : 'Check in'}</button>
-                            )}
-                            {['pending', 'confirmed'].includes(String(selectedAppt.status).toLowerCase()) && !rescheduleRequests.some(item => item.status === 'pending') && (
-                                <button type="button" onClick={async () => {
-                                    setRescheduleForm({ schedule_id: '', appointment_time: '', reason: '' });
-                                    setRescheduleTarget(selectedAppt);
-                                    try {
-                                        const response = await apiFetch('/api/schedules', { headers: { Authorization: `Bearer ${token}` } });
-                                        const data = await response.json();
-                                        if (!response.ok) throw new Error(data.error || 'Could not load schedules.');
-                                        setScheduleOptions(data);
-                                    } catch (error) {
-                                        setActionMessage({ text: error.message, type: 'error' });
-                                        setRescheduleTarget(null);
-                                    }
-                                }}>Request reschedule</button>
-                            )}
-                            {['pending', 'confirmed'].includes(String(selectedAppt.status).toLowerCase()) && (
-                                <button
-                                    type="button"
-                                    onClick={() => handleCancelAppointment(selectedAppt.id)}
-                                    disabled={cancelling}
-                                    style={{
-                                        padding: '8px 16px',
-                                        backgroundColor: '#fee2e2',
-                                        color: '#dc2626',
-                                        border: '1px solid #fecaca',
-                                        borderRadius: '6px',
-                                        fontWeight: '600',
-                                        cursor: 'pointer'
-                                    }}
-                                >
-                                    {cancelling ? 'Cancelling...' : 'Cancel Appointment'}
-                                </button>
-                            )}
-                            <button
-                                type="button"
-                                onClick={() => setSelectedAppt(null)}
-                                style={{
-                                    padding: '8px 16px',
-                                    backgroundColor: '#0f172a',
-                                    color: '#fff',
-                                    border: 'none',
-                                    borderRadius: '6px',
-                                    fontWeight: '500',
-                                    cursor: 'pointer'
-                                }}
-                            >
-                                Close
-                            </button>
+                        <div>
+                            <div className="doc-field-label">Availability</div>
+                            <div className="doc-field-value">
+                                {selectedDoctor.next_available_date
+                                    ? `Next published availability: ${prettyDate(selectedDoctor.next_available_date)}`
+                                    : 'No published schedules yet — you can submit an advance appointment request instead.'}
+                            </div>
+                            {selectedDoctor.upcoming_schedules > 0 && <div>{selectedDoctor.upcoming_schedules} upcoming scheduled day{selectedDoctor.upcoming_schedules === 1 ? '' : 's'} at the clinic</div>}
+                        </div>
+
+                        {selectedDoctorSchedule && (
+                            <div>
+                                <div className="doc-field-label">Schedule</div>
+                                <div className="doc-field-value">{selectedDoctorSchedule}</div>
+                            </div>
+                        )}
+
+                        <div>
+                            <div className="doc-field-label">Clinic appointment types</div>
+                            <div className="doc-service-chips">
+                                {types.length === 0 && <span className="doc-concern-hint">No appointment types are configured yet.</span>}
+                                {types.map(type => (
+                                    <button
+                                        type="button"
+                                        key={type.id}
+                                        className={`doc-service-chip${String(selectedTypeId) === String(type.id) ? ' doc-service-chip-active' : ''}`}
+                                        onClick={() => setSelectedTypeId(current => (String(current) === String(type.id) ? '' : type.id))}
+                                    >{type.name}</button>
+                                ))}
+                            </div>
+                            <div className="doc-concern-hint">Tap a type to carry it into booking. Types are clinic-wide services; the doctor above is carried into scheduling.</div>
+                        </div>
+                    </> : (
+                        <p className="doc-empty">{loading ? 'Loading doctors…' : 'No doctors are currently listed. Please check back later or submit an advance request from the booking page.'}</p>
+                    )}
+                </section>
+            </div>
+
+            <div className="doc-tabs" role="tablist" aria-label="Appointment sections">
+                <button type="button" role="tab" aria-selected={activeTab === 'find'} className={`doc-tab${activeTab === 'find' ? ' doc-tab-active' : ''}`} onClick={() => setActiveTab('find')}>Doctors</button>
+                <button type="button" role="tab" aria-selected={activeTab === 'schedule'} className={`doc-tab${activeTab === 'schedule' ? ' doc-tab-active' : ''}`} onClick={() => setActiveTab('schedule')}>My Schedule</button>
+            </div>
+
+            {activeTab === 'book' && (
+                <div
+                    className="doc-modal-overlay"
+                    onClick={event => { if (event.target === event.currentTarget) closeBooking(); }}
+                >
+                    <div
+                        className="doc-modal"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="booking-modal-title"
+                        onChangeCapture={() => { bookingDirtyRef.current = true; }}
+                        onInputCapture={() => { bookingDirtyRef.current = true; }}
+                    >
+                        <div className="doc-modal-head">
+                            <div>
+                                <h2 id="booking-modal-title" style={{ margin: 0, fontSize: '1.15rem' }}>Book an Appointment</h2>
+                                {selectedDoctor && <div className="doc-profile-spec">with {selectedDoctor.name} · {selectedDoctor.specialty}</div>}
+                            </div>
+                            <button type="button" className="doc-iconbtn" onClick={closeBooking} aria-label="Close booking"><X size={18} /></button>
+                        </div>
+                        <div className="doc-modal-body">
+                            <BookAppointment />
                         </div>
                     </div>
                 </div>
             )}
-
-            {rescheduleTarget && (
-                <div style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,.55)', display: 'grid', placeItems: 'center', padding: 16 }}>
-                    <form role="dialog" aria-modal="true" aria-labelledby="student-reschedule-title" onSubmit={async event => {
-                        event.preventDefault();
-                        setRescheduleSaving(true);
-                        try {
-                            const response = await apiFetch(`/api/appointments/${rescheduleTarget.id}/reschedule-requests`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                                body: JSON.stringify({ ...rescheduleForm, appointment_date: String(scheduleOptions.find(item => String(item.id) === rescheduleForm.schedule_id)?.available_date || '').slice(0, 10) })
-                            });
-                            const data = await response.json();
-                            if (!response.ok) throw new Error(data.error || 'Could not submit reschedule request.');
-                            setActionMessage({ text: data.message, type: 'success' });
-                            setRescheduleTarget(null);
-                            setSelectedAppt(null);
-                        } catch (error) {
-                            setActionMessage({ text: error.message, type: 'error' });
-                        } finally {
-                            setRescheduleSaving(false);
-                        }
-                    }} style={{ width: '100%', maxWidth: 520, background: '#fff', borderRadius: 12, padding: 24, display: 'grid', gap: 12 }}>
-                        <h3 id="student-reschedule-title" style={{ margin: 0 }}>Request a new appointment time</h3>
-                        <p style={{ margin: 0 }}>Your current appointment stays in place until the clinic reviews this request. The new time is not reserved while it is pending.</p>
-                        <label htmlFor="reschedule-schedule">Available clinic schedule</label>
-                        <select id="reschedule-schedule" required value={rescheduleForm.schedule_id} onChange={event => setRescheduleForm({ ...rescheduleForm, schedule_id: event.target.value, appointment_time: '' })}>
-                            <option value="">Choose a schedule</option>
-                            {scheduleOptions.map(item => <option key={item.id} value={item.id}>{String(item.available_date).slice(0, 10)} · {String(item.start_time).slice(0, 5)}–{String(item.end_time).slice(0, 5)}</option>)}
-                        </select>
-                        <label htmlFor="reschedule-time">Preferred time</label>
-                        <input id="reschedule-time" type="time" required value={rescheduleForm.appointment_time} onChange={event => setRescheduleForm({ ...rescheduleForm, appointment_time: event.target.value })} />
-                        <label htmlFor="reschedule-reason">Reason for your request</label>
-                        <textarea id="reschedule-reason" required maxLength={1000} rows={3} value={rescheduleForm.reason} onChange={event => setRescheduleForm({ ...rescheduleForm, reason: event.target.value })} />
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                            <button type="button" onClick={() => setRescheduleTarget(null)}>Keep current appointment</button>
-                            <button type="submit" disabled={rescheduleSaving || !scheduleOptions.some(item => String(item.id) === rescheduleForm.schedule_id)}>{rescheduleSaving ? 'Submitting…' : 'Send request'}</button>
-                        </div>
-                    </form>
-                </div>
+            {activeTab === 'schedule' && (
+                <section aria-label="My schedule calendar">
+                    <StudentCalendarPage />
+                    <WaitlistSection />
+                </section>
             )}
         </div>
     );

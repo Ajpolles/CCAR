@@ -16,7 +16,9 @@ dist-ssr/
 # Environment variables and secrets
 .env
 .env.*
+!.env.example
 backend/.env
+!backend/.env.example
 
 # Database backups
 backups/

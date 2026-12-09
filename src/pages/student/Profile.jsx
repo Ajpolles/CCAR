@@ -10,6 +10,10 @@ export default function Profile() {
     const [form, setForm] = useState({});
     const [editing, setEditing] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [passwordForm, setPasswordForm] = useState({ current_password: '', new_password: '', confirm_password: '' });
+    const [passwordSaving, setPasswordSaving] = useState(false);
+    const [passwordError, setPasswordError] = useState('');
+    const [passwordMessage, setPasswordMessage] = useState('');
     const [loading, setLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
@@ -62,6 +66,32 @@ export default function Profile() {
             setErrorMsg(error.message || 'Could not save profile');
         } finally {
             setSaving(false);
+        }
+    };
+
+    const handleChangePassword = async (event) => {
+        event.preventDefault();
+        setPasswordError('');
+        setPasswordMessage('');
+        if (passwordForm.new_password !== passwordForm.confirm_password) {
+            setPasswordError('New passwords do not match');
+            return;
+        }
+        setPasswordSaving(true);
+        try {
+            const response = await apiFetch('/api/auth/change-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user.token}` },
+                body: JSON.stringify({ current_password: passwordForm.current_password, new_password: passwordForm.new_password })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'Could not change password');
+            setPasswordForm({ current_password: '', new_password: '', confirm_password: '' });
+            setPasswordMessage(data.message || 'Password changed successfully.');
+        } catch (error) {
+            setPasswordError(error.message || 'Could not change password');
+        } finally {
+            setPasswordSaving(false);
         }
     };
 
@@ -124,6 +154,24 @@ export default function Profile() {
                         <div style={{ display: 'flex', gap: 8 }}><button type="submit" className="action-view-btn" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button><button type="button" onClick={() => { setEditing(false); setForm({ first_name: profile.first_name || '', last_name: profile.last_name || '', email: profile.email || '', contact_number: profile.contact_number || '' }); }}>Cancel</button></div>
                     </form>
                 )}
+            </div>
+
+            <div className="section-card" style={{ marginTop: 18 }}>
+                <h2>Change password</h2>
+                {passwordError && <p role="alert" style={{ color: '#b91c1c' }}>{passwordError}</p>}
+                {passwordMessage && <p role="status" style={{ color: '#166534' }}>{passwordMessage}</p>}
+                <form onSubmit={handleChangePassword} style={{ display: 'grid', gap: 12, marginTop: 12, maxWidth: 520 }}>
+                    <label style={{ display: 'grid', gap: 4, textTransform: 'capitalize' }}>Current password
+                        <input type="password" autoComplete="current-password" required value={passwordForm.current_password} onChange={(e) => setPasswordForm(f => ({ ...f, current_password: e.target.value }))} />
+                    </label>
+                    <label style={{ display: 'grid', gap: 4, textTransform: 'capitalize' }}>New password
+                        <input type="password" autoComplete="new-password" required minLength={8} value={passwordForm.new_password} onChange={(e) => setPasswordForm(f => ({ ...f, new_password: e.target.value }))} />
+                    </label>
+                    <label style={{ display: 'grid', gap: 4, textTransform: 'capitalize' }}>Confirm new password
+                        <input type="password" autoComplete="new-password" required minLength={8} value={passwordForm.confirm_password} onChange={(e) => setPasswordForm(f => ({ ...f, confirm_password: e.target.value }))} />
+                    </label>
+                    <button type="submit" disabled={passwordSaving}>{passwordSaving ? 'Changing…' : 'Change password'}</button>
+                </form>
             </div>
         </div>
     );

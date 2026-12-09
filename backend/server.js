@@ -10,6 +10,7 @@ import { authorizeRole, createAuthenticateToken } from './auth.js';
 import { createAuthRouter } from './authRoutes.js';
 import { auditClinicalRecordRead, getAdminAppointments } from './clinicalPrivacy.js';
 import { persistConsentAcknowledgment, validateConsentAcknowledgment } from './appointmentConsent.js';
+import { fetchDisclaimerTemplate, matchSpecialty, professionSnapshotFields, resolveProfessionKey, validateProfessionAcknowledgment } from './professionDisclaimers.js';
 import { buildBookingNotification, buildStatusNotification } from './appointmentNotifications.js';
 import { isNotificationEmailEnabled, sendNotificationEmail } from './notificationMailer.js';
 import { createNotification as saveNotification } from './notifications.js';
@@ -28,24 +29,46 @@ const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 const JWT_SECRET = process.env.JWT_SECRET;
 
-if (!JWT_SECRET) {
-    throw new Error('JWT_SECRET must be configured before starting CCARS');
+const requiredEnv = ['DB_USER', 'DB_HOST', 'DB_NAME', 'DB_PASSWORD', 'JWT_SECRET'];
+const missingEnv = requiredEnv.filter(name => !process.env[name]?.trim());
+if (missingEnv.length) {
+    throw new Error(`Missing required environment variables: ${missingEnv.join(', ')} (see backend/.env.example)`);
+}
+if (JWT_SECRET.trim().length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters; generate a long random secret (see backend/.env.example)');
 }
 
+const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
+    .split(',').map(origin => origin.trim()).filter(Boolean);
 app.use(cors({
-    origin: 'http://localhost:5173',
+    origin: corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+app.use((error, req, res, next) => {
+    if (error?.type === 'entity.parse.failed' || error instanceof SyntaxError) {
+        return res.status(400).json({ error: 'Request body is not valid JSON' });
+    }
+    if (error?.type === 'entity.too.large') {
+        return res.status(413).json({ error: 'Request body is too large' });
+    }
+    return next(error);
+});
 
 const pool = new Pool({
     user: process.env.DB_USER,
     host: process.env.DB_HOST,
     database: process.env.DB_NAME,
     password: process.env.DB_PASSWORD,
-    port: Number(process.env.DB_PORT) || 5432
+    port: Number(process.env.DB_PORT) || 5432,
+    connectionTimeoutMillis: 10000,
+    idleTimeoutMillis: 30000,
+    query_timeout: 30000
+});
+pool.on('error', (error) => {
+    console.error('PostgreSQL pool error:', error.message);
 });
 
 const authenticateToken = createAuthenticateToken(pool, JWT_SECRET);
@@ -232,15 +255,10 @@ const removeFromWaitingQueue = async (client, { appointmentId, actorId, actorRol
     );
 };
 
-const readClinicalPermission = async (queryable, userId, permission, lock = false) => {
-    const column = ['can_view_records', 'can_document', 'can_finalize'].includes(permission) ? permission : null;
-    if (!column) throw new Error('Unknown clinical permission');
-    const { rows } = await queryable.query(
-        `SELECT ${column} AS allowed FROM staff_clinical_permissions WHERE user_id=$1${lock ? ' FOR SHARE' : ''}`,
-        [userId]
-    );
-    return rows[0]?.allowed === true;
-};
+// Individual clinical-permission grants no longer gate staff access: any
+// authenticated staff (admin) or super_admin account may review appointments
+// and related student records. Role authorization (authorizeRole) and
+// clinical_record_read audit logging remain enforced at the routes below.
 
 const addToWaitingQueue = async (client, { appointmentId, date, actorId, actorRole }) => {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', ['clinic-waiting-queue', date]);
@@ -588,7 +606,6 @@ app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin', 'sup
     const date = req.query.date;
     if (date && !isValidDateOnly(date)) return res.status(400).json({ error: 'Choose a valid date' });
     try {
-        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const { rows } = await pool.query(
             `SELECT a.id AS appointment_id, a.reference_number, a.appointment_date::text AS appointment_date,
                     a.appointment_time::text AS appointment_time, a.status AS appointment_status,
@@ -599,9 +616,9 @@ app.get('/api/admin/attendance', authenticateToken, authorizeRole(['admin', 'sup
              WHERE ($1::date IS NULL OR a.appointment_date=$1::date)
              ORDER BY a.appointment_date, a.appointment_time, a.id`, [date || null]
         );
-        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
             resource: 'appointment_attendance_list', subjectType: 'appointment', subjectIds: rows.map(row => row.appointment_id) });
-        res.json(rows.map(row => canViewDetails ? row : { ...row, reason: null }));
+        res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching attendance queue', error);
     }
@@ -664,7 +681,6 @@ app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRo
 app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1', [Number(req.params.id)]);
         if (!appointment.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
         const { rows } = await pool.query(
@@ -673,9 +689,9 @@ app.get('/api/admin/appointments/:id/attendance-history', authenticateToken, aut
              FROM appointment_attendance_history h LEFT JOIN users u ON u.user_id=h.actor_id
              WHERE h.appointment_id=$1 ORDER BY h.created_at, h.id`, [Number(req.params.id)]
         );
-        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
             resource: 'appointment_attendance_history', subjectType: 'appointment', subjectIds: [Number(req.params.id)] });
-        res.json(rows.map(row => canViewDetails ? row : { ...row, reason: null }));
+        res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching attendance history', error);
     }
@@ -951,6 +967,21 @@ app.get('/api/appointments/:id/history', authenticateToken, authorizeRole(['stud
     }
 });
 
+app.get('/api/appointments/:id/consent', authenticateToken, authorizeRole(['student']), async (req, res) => {
+    if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
+    try {
+        const owner = await pool.query('SELECT id FROM appointments WHERE id=$1 AND user_id=$2', [Number(req.params.id), req.user.id]);
+        if (!owner.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
+        const { rows } = await pool.query(
+            `SELECT policy_version, acknowledged_at, signature_name, required_documents_snapshot
+             FROM appointment_consent_acknowledgments WHERE appointment_id=$1`, [Number(req.params.id)]);
+        if (!rows[0]) return res.json({ acknowledged: false });
+        res.json({ acknowledged: true, ...rows[0], has_signature: Boolean(rows[0].signature_name) });
+    } catch (error) {
+        handleError(res, 'Fetching appointment consent', error);
+    }
+});
+
 app.get('/api/appointments/:id/information-requests', authenticateToken, authorizeRole(['student']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
@@ -973,7 +1004,6 @@ app.get('/api/appointments/:id/information-requests', authenticateToken, authori
 app.get('/api/admin/appointments/:id/information-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT r.id, r.question, r.response, r.status, r.created_at, r.responded_at,
                     u.first_name AS student_first_name, u.last_name AS student_last_name
@@ -996,7 +1026,6 @@ app.post('/api/admin/appointments/:id/information-requests', authenticateToken, 
     if (!accountIdIsValid(req.params.id) || !hasText(question) || question.trim().length > 1000) {
         return res.status(400).json({ error: 'Provide a valid appointment and question (up to 1000 characters)' });
     }
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -1128,7 +1157,6 @@ app.get('/api/appointments/:id/schedule-proposals', authenticateToken, authorize
 app.get('/api/admin/appointments/:id/schedule-proposals', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT p.id, p.schedule_id, p.proposed_date::text AS proposed_date, p.proposed_time::text AS proposed_time,
                     p.message, p.response_reason, p.status, p.created_at, p.responded_at,
@@ -1150,7 +1178,6 @@ app.post('/api/admin/appointments/:id/schedule-proposals', authenticateToken, au
         || !isValidDateOnly(date) || !isValidTime(time) || (message !== undefined && (typeof message !== 'string' || message.trim().length > 1000))) {
         return res.status(400).json({ error: 'Provide a valid appointment, schedule, date, time, and optional message' });
     }
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
@@ -1375,7 +1402,8 @@ app.post(
             schedule_id,
             appointment_type_id,
             additional_information = {},
-            consent
+            consent,
+            profession_acknowledgment
         } = req.body || {};
 
         if (!isValidDateOnly(date) || !isValidTime(time)
@@ -1418,7 +1446,7 @@ app.post(
             }
             const schedule = await client.query(
                 `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time,
-                        staff.first_name, staff.last_name
+                        staff.first_name, staff.last_name, staff.position AS staff_position
                  FROM staff_schedules ss
                  JOIN users staff ON staff.user_id = ss.user_id
                  WHERE ss.id = $1 AND ss.is_available = TRUE
@@ -1439,6 +1467,13 @@ app.post(
             if (restrictionError) {
                 await client.query('ROLLBACK');
                 return res.status(400).json({ error: restrictionError });
+            }
+            const professionKey = resolveProfessionKey({ position: schedule.rows[0].staff_position, typeName: appointmentType.rows[0].name });
+            const professionTemplate = await fetchDisclaimerTemplate(client, professionKey);
+            const professionValidation = validateProfessionAcknowledgment(professionTemplate, profession_acknowledgment);
+            if (!professionValidation.valid) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: professionValidation.error });
             }
 
             const selectedSeconds = timeToSeconds(time);
@@ -1518,7 +1553,7 @@ app.post(
                     date,
                     time,
                     reason.trim(),
-                    JSON.stringify(additional_information),
+                    JSON.stringify({ ...additional_information, ...professionSnapshotFields(professionTemplate) }),
                     appointmentType.rows[0].requires_approval ? 'pending' : 'confirmed'
                 ]
             );
@@ -1527,7 +1562,8 @@ app.post(
                 appointmentId: rows[0].id,
                 newStatus: rows[0].status,
                 actorId: req.user.id,
-                actorRole: req.user.role
+                actorRole: req.user.role,
+                metadata: professionTemplate ? { profession_key: professionTemplate.profession_key, profession_disclaimer_version: professionTemplate.version } : {}
             });
 
             await persistConsentAcknowledgment(client, {
@@ -1559,6 +1595,156 @@ app.post(
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
             handleError(res, 'Booking appointment', error);
+        } finally {
+            client.release();
+        }
+    }
+);
+
+// ========================================
+// STUDENT: ADVANCE APPOINTMENT REQUEST
+// Preferred date/time when no official slot is available. Stored as a
+// pending appointment with no schedule assigned (schedule_id NULL) and
+// marked via additional_information.request_kind='advance'. It reserves
+// no slot/capacity; staff assign a schedule later (direct accept with a
+// schedule_id, or the existing schedule-proposal flow) before confirming.
+// ========================================
+
+app.post(
+    '/api/appointments/advance',
+    authenticateToken,
+    authorizeRole(['student']),
+    async (req, res) => {
+        const {
+            date, time, preferred_end_time, alternative_date, alternative_time,
+            reason, appointment_type_id, additional_information = {}, consent, profession_acknowledgment
+        } = req.body || {};
+
+        if (!isValidDateOnly(date) || !isValidTime(time)
+            || (preferred_end_time !== undefined && preferred_end_time !== null && preferred_end_time !== '' && !isValidTime(preferred_end_time))
+            || (preferred_end_time && timeToSeconds(preferred_end_time) <= timeToSeconds(time))
+            || (alternative_date && !isValidDateOnly(alternative_date))
+            || (alternative_time && !isValidTime(alternative_time))
+            || !accountIdIsValid(String(appointment_type_id ?? ''))
+            || !additional_information || typeof additional_information !== 'object' || Array.isArray(additional_information)
+            || Object.entries(additional_information).length > 20
+            || Object.entries(additional_information).some(([key, value]) => !key.trim() || key.length > 80 || typeof value !== 'string' || value.length > 1000)
+            || JSON.stringify(additional_information).length > 5000
+            || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
+            return res.status(400).json({
+                error: 'Choose a valid future date, preferred time, appointment type, and provide a reason (up to 1000 characters)'
+            });
+        }
+
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            const { rows: todayRows } = await client.query('SELECT CURRENT_DATE::text AS today');
+            const today = todayRows[0].today;
+            if (date < today || (alternative_date && alternative_date < today)) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Choose today or a future date for an advance appointment request' });
+            }
+            const consentPolicy = await client.query(
+                'SELECT version, disclaimer_text, required_documents, require_signature FROM clinic_appointment_consent_policy WHERE id=1 FOR SHARE'
+            );
+            const student = await client.query('SELECT concat_ws(\' \', first_name, last_name) AS full_name FROM users WHERE user_id=$1', [req.user.id]);
+            const consentValidation = validateConsentAcknowledgment(consentPolicy.rows[0], consent, student.rows[0]?.full_name);
+            if (!consentValidation.valid) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: consentValidation.error });
+            }
+            const appointmentType = await client.query(
+                'SELECT id, name, description, duration_minutes, capacity_per_slot, requires_approval, required_information, scheduling_restrictions FROM appointment_types WHERE id = $1 AND is_active = TRUE FOR SHARE',
+                [Number(appointment_type_id)]
+            );
+            if (!appointmentType.rows[0]) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Choose an active appointment type' });
+            }
+            const missingInformation = appointmentType.rows[0].required_information.filter(field => !hasText(additional_information[field]));
+            if (missingInformation.length) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Complete all required appointment information', missing_information: missingInformation });
+            }
+            // Respect the type's configured booking period/weekdays, but not
+            // staff assignments: an advance request has no staff yet.
+            const preferenceRestrictions = { ...appointmentType.rows[0].scheduling_restrictions };
+            delete preferenceRestrictions.allowed_staff_ids;
+            const restrictionError = scheduleRestrictionError(preferenceRestrictions, { date, staffId: 0, today });
+            if (restrictionError) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: restrictionError });
+            }
+
+            // Resolve the applicable disclaimer from the preferred doctor
+            // carried in additional_information, else the appointment type.
+            let preferredDoctorPosition = null;
+            if (accountIdIsValid(String(additional_information.preferred_doctor_id ?? ''))) {
+                const doctor = await client.query(
+                    `SELECT position FROM users WHERE user_id=$1 AND role='admin' AND is_active=TRUE`,
+                    [Number(additional_information.preferred_doctor_id)]);
+                preferredDoctorPosition = doctor.rows[0]?.position || null;
+            }
+            const professionKey = resolveProfessionKey({ position: preferredDoctorPosition, typeName: appointmentType.rows[0].name });
+            const professionTemplate = await fetchDisclaimerTemplate(client, professionKey);
+            const professionValidation = validateProfessionAcknowledgment(professionTemplate, profession_acknowledgment);
+            if (!professionValidation.valid) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: professionValidation.error });
+            }
+
+            const preferenceInformation = {
+                ...additional_information,
+                ...professionSnapshotFields(professionTemplate),
+                request_kind: 'advance',
+                preferred_time: time,
+                ...(preferred_end_time ? { preferred_end_time } : {}),
+                ...(alternative_date ? { alternative_date } : {}),
+                ...(alternative_time ? { alternative_time } : {})
+            };
+            const { rows } = await client.query(
+                `INSERT INTO appointments
+                     (user_id, schedule_id, appointment_type_id, reference_number,
+                      appointment_date, appointment_time, reason, additional_information, status)
+                 VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, 'pending')
+                 RETURNING *`,
+                [req.user.id, Number(appointment_type_id), appointmentReference(), date, time,
+                    reason.trim(), JSON.stringify(preferenceInformation)]
+            );
+            await recordAppointmentEvent(client, {
+                appointmentId: rows[0].id, newStatus: 'pending',
+                actorId: req.user.id, actorRole: req.user.role,
+                metadata: { request_kind: 'advance' }
+            });
+            await persistConsentAcknowledgment(client, {
+                appointmentId: rows[0].id, userId: req.user.id, policy: consentPolicy.rows[0], acknowledgment: consent
+            });
+            await client.query(
+                `INSERT INTO activity_logs (actor_id, actor_role, action, details)
+                 VALUES ($1, 'student', 'advance_appointment_requested', $2)`,
+                [req.user.id, JSON.stringify({ appointment_id: rows[0].id })]
+            );
+            await createNotification(client, {
+                userId: req.user.id, appointmentId: rows[0].id, type: 'advance_request_submitted',
+                title: 'Advance appointment request received',
+                message: `Your advance ${appointmentType.rows[0].name} request for ${date} at ${String(time).slice(0, 5)} was received. This is not yet confirmed; clinic staff will review it and notify you.`,
+                emailMessage: `Your advance appointment request for ${date} was received. This is not yet confirmed; clinic staff will review it and notify you.`,
+                dedupeKey: `appointment:${rows[0].id}:advance-submitted:user:${req.user.id}`
+            });
+            await notifyActiveAdmins(client, {
+                appointmentId: rows[0].id, type: 'advance_request_pending', title: 'Advance appointment request needs review',
+                message: 'A student submitted an advance appointment request for staff review.',
+                dedupeKey: `appointment:${rows[0].id}:advance-pending`
+            });
+            await client.query('COMMIT');
+            res.status(201).json({
+                message: 'Advance appointment request submitted. It is not yet confirmed; clinic staff will review it.',
+                appointment: rows[0]
+            });
+        } catch (error) {
+            await client.query('ROLLBACK').catch(() => {});
+            handleError(res, 'Submitting advance appointment request', error);
         } finally {
             client.release();
         }
@@ -1648,6 +1834,39 @@ app.patch(
         }
     }
 );
+
+// STUDENT: UPLOAD OWN SUPPORTING DOCUMENT (same validated pipeline as staff uploads)
+app.post('/api/student/documents', authenticateToken, authorizeRole(['student']), async (req, res) => {
+    const contentLength = Number(req.get('content-length'));
+    if (!Number.isSafeInteger(contentLength) || contentLength < 1) return res.status(411).json({ error: 'Document content length is required' });
+    if (contentLength > MAX_PATIENT_DOCUMENT_BYTES) return res.status(413).json({ error: 'Patient documents must be 5 MB or smaller' });
+    let fileName;
+    try { fileName = decodeURIComponent(req.get('x-document-name') || ''); }
+    catch { return res.status(400).json({ error: 'Document file name is invalid' }); }
+    const appointmentId = req.get('x-appointment-id');
+    if (appointmentId && !accountIdIsValid(appointmentId)) return res.status(400).json({ error: 'Appointment ID is invalid' });
+    try {
+        const chunks = [];
+        let received = 0;
+        for await (const chunk of req) {
+            received += chunk.length;
+            if (received <= MAX_PATIENT_DOCUMENT_BYTES) chunks.push(chunk);
+        }
+        if (received !== contentLength || received > MAX_PATIENT_DOCUMENT_BYTES) return res.status(400).json({ error: 'Document size is invalid or exceeds 5 MB' });
+        const fileData = Buffer.concat(chunks);
+        const validation = validatePatientDocument({ name: fileName, contentType: req.get('content-type'), data: fileData });
+        if (!validation.valid) return res.status(400).json({ error: validation.error });
+        if (appointmentId) {
+            const appointment = await pool.query('SELECT id FROM appointments WHERE id=$1 AND user_id=$2', [Number(appointmentId), req.user.id]);
+            if (!appointment.rows[0]) return res.status(400).json({ error: 'Appointment does not belong to you' });
+        }
+        const { rows } = await insertPatientDocument(pool, { studentId: req.user.id,
+            appointmentId: appointmentId ? Number(appointmentId) : null, name: validation.name,
+            mimeType: validation.mimeType, data: fileData, uploadedBy: req.user.id });
+        await logActivity(req.user.id, 'student', 'patient_document_uploaded', { student_id: req.user.id, document_id: rows[0].id });
+        res.status(201).json(rows[0]);
+    } catch (error) { handleError(res, 'Uploading patient document', error); }
+});
 
 // Fetch Student Medical Records
 app.get('/api/student/records', authenticateToken, authorizeRole(['student']), async (req, res) => {
@@ -1766,7 +1985,6 @@ app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin', 's
 app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
         const { rows } = await pool.query(
             `SELECT h.id, h.event_type, h.previous_status, h.new_status, h.actor_id,
                     h.actor_role, h.reason, h.metadata, h.created_at,
@@ -1788,9 +2006,25 @@ app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(
     }
 });
 
+app.get('/api/admin/appointments/:id/consent', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
+    try {
+        const appointment = await pool.query('SELECT id, user_id FROM appointments WHERE id=$1', [Number(req.params.id)]);
+        if (!appointment.rows[0]) return res.status(404).json({ error: 'Appointment not found' });
+        const { rows } = await pool.query(
+            `SELECT policy_version, acknowledged_at, signature_name, required_documents_snapshot
+             FROM appointment_consent_acknowledgments WHERE appointment_id=$1`, [Number(req.params.id)]);
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+            resource: 'appointment_consent', subjectType: 'appointment', subjectIds: [Number(req.params.id)], studentId: appointment.rows[0].user_id });
+        if (!rows[0]) return res.json({ acknowledged: false });
+        res.json({ acknowledged: true, ...rows[0], has_signature: Boolean(rows[0].signature_name) });
+    } catch (error) {
+        handleError(res, 'Fetching appointment consent', error);
+    }
+});
+
 app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     try {
-        const canViewDetails = await readClinicalPermission(pool, req.user.id, 'can_view_records');
         const { rows } = await pool.query(
             `SELECT r.id, r.appointment_id, r.student_id, r.requested_date, r.requested_time,
                     r.student_reason, r.status, r.created_at, a.reference_number,
@@ -1801,9 +2035,9 @@ app.get('/api/admin/reschedule-requests', authenticateToken, authorizeRole(['adm
              JOIN users s ON s.user_id=r.student_id
              ORDER BY (r.status='pending') DESC, r.created_at, r.id`
         );
-        if (canViewDetails) await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
+        await auditClinicalRecordRead(pool, { actorId: req.user.id, actorRole: req.user.role,
             resource: 'appointment_reschedule_requests', subjectType: 'appointment', subjectIds: rows.map(row => row.appointment_id) });
-        res.json(rows.map(row => canViewDetails ? row : { ...row, student_id: null, student_reason: null }));
+        res.json(rows);
     } catch (error) {
         handleError(res, 'Fetching reschedule requests', error);
     }
@@ -1955,7 +2189,7 @@ app.patch(
             'no_show'
         ];
 
-        const { status, reason } = req.body || {};
+        const { status, reason, schedule_id } = req.body || {};
 
         if (typeof status !== 'string' || !allowedStatuses.includes(status.toLowerCase())) {
             return res.status(400).json({
@@ -1967,6 +2201,9 @@ app.patch(
         }
         if (status.toLowerCase() === 'rejected' && (!hasText(reason) || reason.trim().length > 1000)) {
             return res.status(400).json({ error: 'A rejection reason of up to 1000 characters is required' });
+        }
+        if (status.toLowerCase() === 'cancelled' && (!hasText(reason) || reason.trim().length > 1000)) {
+            return res.status(400).json({ error: 'A cancellation reason of up to 1000 characters is required' });
         }
         if (reason !== undefined && (typeof reason !== 'string' || reason.trim().length > 1000)) {
             return res.status(400).json({ error: 'Reason must be 1000 characters or fewer' });
@@ -1983,14 +2220,6 @@ app.patch(
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
-            if (status.toLowerCase() === 'in_consultation' && !await readClinicalPermission(client, req.user.id, 'can_document', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical documentation permission is required to start a consultation' });
-            }
-            if (status.toLowerCase() === 'completed' && !await readClinicalPermission(client, req.user.id, 'can_document', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical documentation permission is required to complete a consultation' });
-            }
             const existing = await client.query('SELECT * FROM appointments WHERE id=$1 FOR UPDATE', [Number(req.params.id)]);
             if (!existing.rows[0]) {
                 await client.query('ROLLBACK');
@@ -2002,17 +2231,33 @@ app.patch(
                 await client.query('ROLLBACK');
                 return res.status(409).json({ error: `Appointment cannot move from ${previousStatus} to ${nextStatus}` });
             }
+            // Advance requests have no schedule yet: staff assign one when
+            // accepting. The schedule is validated exactly like a normal
+            // booking below, in this same transaction, before confirming.
+            let assignedScheduleId = existing.rows[0].schedule_id;
+            if (previousStatus === 'pending' && nextStatus === 'confirmed' && !assignedScheduleId) {
+                if (!accountIdIsValid(String(schedule_id ?? ''))) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: 'Assign a clinic schedule before confirming this advance request, or propose an alternative time' });
+                }
+                assignedScheduleId = Number(schedule_id);
+            }
             if (previousStatus === 'pending' && nextStatus === 'confirmed') {
                 const booking = await client.query(
                     `SELECT a.id, a.user_id, a.schedule_id, a.appointment_type_id,
                             a.appointment_date::text AS appointment_date, a.appointment_time::text AS appointment_time,
                             t.duration_minutes, t.capacity_per_slot, ss.user_id AS staff_id,
+                            ss.available_date::text AS schedule_date,
                             ss.start_time::text AS start_time, ss.end_time::text AS end_time, ss.is_available,
                             t.scheduling_restrictions
                      FROM appointments a JOIN appointment_types t ON t.id=a.appointment_type_id
-                     JOIN staff_schedules ss ON ss.id=a.schedule_id WHERE a.id=$1 FOR UPDATE OF ss`, [existing.rows[0].id]
+                     JOIN staff_schedules ss ON ss.id=COALESCE(a.schedule_id, $2::int) WHERE a.id=$1 FOR UPDATE OF ss`, [existing.rows[0].id, assignedScheduleId]
                 );
                 const slot = booking.rows[0];
+                if (slot && !existing.rows[0].schedule_id && slot.schedule_date !== slot.appointment_date) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: 'The selected schedule is not on the requested date. Propose an alternative time instead' });
+                }
                 const isFutureDate = slot ? await client.query('SELECT $1::date>=CURRENT_DATE AS valid', [slot.appointment_date]) : null;
                 if (!slot?.is_available || !isFutureDate?.rows[0]?.valid) {
                     await client.query('ROLLBACK');
@@ -2045,7 +2290,7 @@ app.patch(
                 }
                 const clinicPolicy = await client.query('SELECT pending_requests_reserve_capacity FROM clinic_appointment_policy WHERE id=1 FOR SHARE');
                 const occupancyConflict = await validateSlotOccupancy(client, {
-                    scheduleId: slot.schedule_id, staffId: slot.staff_id, userId: slot.user_id,
+                    scheduleId: assignedScheduleId, staffId: slot.staff_id, userId: slot.user_id,
                     appointmentTypeId: slot.appointment_type_id, date: slot.appointment_date,
                     time: slot.appointment_time, durationMinutes: slot.duration_minutes,
                     capacity: slot.capacity_per_slot,
@@ -2072,7 +2317,7 @@ app.patch(
                     return res.status(409).json({ error: 'Finalize the clinical record before completing the appointment' });
                 }
             }
-            const { rows } = await client.query(`UPDATE appointments SET status=$1, updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING *`, [nextStatus, Number(req.params.id)]);
+            const { rows } = await client.query(`UPDATE appointments SET status=$1, schedule_id=COALESCE(schedule_id, $3::int), updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING *`, [nextStatus, Number(req.params.id), assignedScheduleId]);
             if (nextStatus === 'in_consultation') {
                 const queue = await client.query("UPDATE clinic_waiting_queue SET status='in_consultation', assigned_staff_id=$1 WHERE appointment_id=$2 AND status='called' RETURNING id, status", [req.user.id, rows[0].id]);
                 await client.query(
@@ -2115,7 +2360,7 @@ app.patch(
                     appointmentType: { name: info.type_name || 'Clinic appointment', description: info.type_description },
                     staff: info,
                     requiredDocuments: info.required_documents || [],
-                    rejectionReason: nextStatus === 'rejected' ? optionalText(reason) : '',
+                    rejectionReason: ['rejected', 'cancelled'].includes(nextStatus) ? optionalText(reason) : '',
                     followUpInstructions, nextAppointmentGuidance
                 });
                 await createNotification(client, {
@@ -2547,6 +2792,49 @@ app.put('/api/admin/appointment-consent', authenticateToken, authorizeRole(['adm
     }
 });
 
+const listProfessionDisclaimers = (activeOnly) => async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            `SELECT profession_key, title, content, version, is_active, updated_at
+             FROM profession_disclaimer_templates
+             ${activeOnly ? 'WHERE is_active=TRUE' : ''}
+             ORDER BY profession_key`);
+        res.json(rows);
+    } catch (error) {
+        if (error.code === '42P01') return res.json([]);
+        handleError(res, 'Fetching profession disclaimers', error);
+    }
+};
+
+app.get('/api/profession-disclaimers', authenticateToken, authorizeRole(['student', 'admin', 'super_admin']), listProfessionDisclaimers(true));
+app.get('/api/admin/profession-disclaimers', authenticateToken, authorizeRole(['admin', 'super_admin']), listProfessionDisclaimers(false));
+
+app.put('/api/admin/profession-disclaimers/:professionKey', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    const { title, content } = req.body || {};
+    if (typeof content !== 'string' || !content.trim() || content.trim().length > 10000
+        || (title !== undefined && (typeof title !== 'string' || !title.trim() || title.trim().length > 160))) {
+        return res.status(400).json({ error: 'Provide disclaimer content up to 10000 characters and an optional title' });
+    }
+    // Staff may edit only their own profession's disclaimer; Super Admin may edit any.
+    if (req.user.role !== 'super_admin' && matchSpecialty(req.user.position) !== req.params.professionKey) {
+        return res.status(403).json({ error: 'You can only edit the disclaimer for your own profession' });
+    }
+    try {
+        const { rows } = await pool.query(
+            `UPDATE profession_disclaimer_templates
+             SET title=COALESCE($2, title), content=$3, version=version+1, updated_by=$4, updated_at=CURRENT_TIMESTAMP
+             WHERE profession_key=$1
+             RETURNING profession_key, title, content, version, is_active, updated_at`,
+            [req.params.professionKey, title?.trim() || null, content.trim(), req.user.id]);
+        if (!rows[0]) return res.status(404).json({ error: 'Profession disclaimer not found' });
+        await logActivity(req.user.id, req.user.role, 'profession_disclaimer_updated', { profession_key: req.params.professionKey, version: rows[0].version });
+        res.json(rows[0]);
+    } catch (error) {
+        if (error.code === '42P01') return res.status(503).json({ error: 'Profession disclaimers are not configured on this database yet' });
+        handleError(res, 'Updating profession disclaimer', error);
+    }
+});
+
 app.get('/api/admin/appointment-types', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     try {
         const { rows } = await pool.query(`SELECT ${appointmentTypeFields} FROM appointment_types ORDER BY name`);
@@ -2733,7 +3021,8 @@ app.get(
                     ss.end_time,
                     ss.is_available,
                     ad.first_name AS admin_first_name,
-                    ad.last_name AS admin_last_name
+                    ad.last_name AS admin_last_name,
+                    ad.position AS admin_position
                  FROM staff_schedules ss
                  JOIN users ad
                     ON ss.user_id = ad.user_id
@@ -2752,6 +3041,29 @@ app.get(
         }
     }
 );
+
+// STUDENT: LIST DOCTORS (actual staff accounts with their specialty/position
+// and next published availability; no credentials or private fields exposed)
+app.get('/api/doctors', authenticateToken, authorizeRole(['student']), async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            `SELECT u.user_id AS id, u.first_name, u.last_name, u.position,
+                    MIN(ss.available_date) FILTER (WHERE ss.is_available) AS next_available_date,
+                    COUNT(ss.id) FILTER (WHERE ss.is_available AND ss.available_date >= CURRENT_DATE)::int AS upcoming_schedules
+             FROM users u
+             LEFT JOIN staff_schedules ss ON ss.user_id = u.user_id
+             WHERE u.role = 'admin' AND u.is_active = TRUE
+             GROUP BY u.user_id, u.first_name, u.last_name, u.position
+             ORDER BY u.last_name, u.first_name, u.user_id`);
+        res.json(rows.map(row => ({
+            ...row,
+            next_available_date: row.next_available_date ? String(row.next_available_date).slice(0, 10) : null,
+            name: [row.first_name, row.last_name].filter(Boolean).join(' ')
+        })));
+    } catch (error) {
+        handleError(res, 'Fetching doctors', error);
+    }
+});
 
 // ========================================
 // ADMIN: VIEW ALL SCHEDULES
@@ -2890,9 +3202,6 @@ app.get(
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(`
                 SELECT
                     (SELECT COUNT(*)::int
@@ -2930,9 +3239,6 @@ app.get(
     authenticateToken,
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-            return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-        }
         try {
             const { rows } = await pool.query(`
                 SELECT
@@ -3009,9 +3315,6 @@ app.get(
     async (req, res) => {
         if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Student ID is invalid' });
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(
                 `SELECT 
                     a.id, pr.id AS record_id,
@@ -3046,9 +3349,6 @@ app.get(
 
 app.get('/api/admin/students', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     try {
-        if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-            return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-        }
         const { rows } = await pool.query(
             "SELECT user_id as id, CONCAT(first_name, ' ', last_name) as full_name, student_number as school_id FROM users WHERE role = 'student' ORDER BY first_name ASC"
         );
@@ -3065,7 +3365,6 @@ app.get('/api/admin/students', authenticateToken, authorizeRole(['admin', 'super
 
 app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     try {
         const student = await pool.query("SELECT user_id FROM users WHERE user_id=$1 AND role='student'", [Number(req.params.studentId)]);
         if (!student.rows[0]) return res.status(404).json({ error: 'Student not found' });
@@ -3085,7 +3384,6 @@ app.get('/api/admin/patient-records/:studentId/documents', authenticateToken, au
 
 app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_document')) return res.status(403).json({ error: 'Clinical documentation permission is required' });
     const contentLength = Number(req.get('content-length'));
     if (!Number.isSafeInteger(contentLength) || contentLength < 1) return res.status(411).json({ error: 'Document content length is required' });
     if (contentLength > MAX_PATIENT_DOCUMENT_BYTES) return res.status(413).json({ error: 'Patient documents must be 5 MB or smaller' });
@@ -3121,7 +3419,6 @@ app.post('/api/admin/patient-records/:studentId/documents', authenticateToken, a
 
 app.get('/api/admin/patient-documents/:id/download', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     try {
         const { rows } = await pool.query('SELECT id, student_id, file_name, mime_type, file_data FROM patient_documents WHERE id=$1', [Number(req.params.id)]);
         const document = rows[0];
@@ -3137,7 +3434,6 @@ app.get('/api/admin/patient-documents/:id/download', authenticateToken, authoriz
 
 app.delete('/api/admin/patient-documents/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Document ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_document')) return res.status(403).json({ error: 'Clinical documentation permission is required' });
     try {
         const { rows } = await pool.query('DELETE FROM patient_documents WHERE id=$1 RETURNING id, student_id', [Number(req.params.id)]);
         if (!rows[0]) return res.status(404).json({ error: 'Patient document not found' });
@@ -3152,9 +3448,6 @@ app.get(
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(
                 `SELECT
                     r.*,
@@ -3233,14 +3526,6 @@ app.post(
         try {
             await client.query('BEGIN');
 
-            if (!await readClinicalPermission(client, req.user.id, 'can_document', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical documentation permission is required' });
-            }
-            if (finalize && !await readClinicalPermission(client, req.user.id, 'can_finalize', true)) {
-                await client.query('ROLLBACK');
-                return res.status(403).json({ error: 'Clinical record finalization permission is required' });
-            }
 
             const apptCheck = await client.query(
                 `SELECT id, user_id, status FROM appointments WHERE id = $1 AND user_id = $2 FOR UPDATE`,
@@ -3370,9 +3655,6 @@ app.post(
 
 app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Record ID is invalid' });
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-        return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-    }
     try {
         const record = await pool.query('SELECT user_id FROM patient_records WHERE id=$1', [Number(req.params.id)]);
         const { rows } = await pool.query(
@@ -3391,7 +3673,7 @@ app.get('/api/admin/records/:id/amendments', authenticateToken, authorizeRole(['
 
 app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) {
-        return res.status(403).json({ error: 'Clinical record amendment permission is required' });
+        return res.status(400).json({ error: 'Record ID is invalid' });
     }
     const { values, reason } = req.body || {};
     const fields = ['diagnosis_notes', 'consultation_notes', 'chief_complaint', 'history_of_present_illness',
@@ -3407,10 +3689,6 @@ app.patch('/api/admin/records/:id/amend', authenticateToken, authorizeRole(['adm
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        if (!await readClinicalPermission(client, req.user.id, 'can_finalize', true)) {
-            await client.query('ROLLBACK');
-            return res.status(403).json({ error: 'Clinical record amendment permission is required' });
-        }
         const current = await client.query("SELECT * FROM patient_records WHERE id=$1 AND record_status='finalized' FOR UPDATE", [Number(req.params.id)]);
         if (!current.rows[0]) {
             await client.query('ROLLBACK');
@@ -3515,7 +3793,6 @@ app.patch('/api/appointments/:appointmentId/follow-ups/:id/cancel', authenticate
 });
 
 app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const status = req.query.status;
     if (status && !['requested', 'scheduled', 'declined', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Follow-up status filter is invalid' });
     try {
@@ -3537,7 +3814,6 @@ app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin', 'sup
 });
 
 app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
-    if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) return res.status(403).json({ error: 'Clinical record viewing permission is required' });
     const { status, related_appointment_id, reason } = req.body || {};
     if (!accountIdIsValid(req.params.id) || !['scheduled', 'declined'].includes(status)
         || (status === 'scheduled' && !accountIdIsValid(String(related_appointment_id ?? '')))
@@ -3716,9 +3992,6 @@ app.get(
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
         try {
-            if (!await readClinicalPermission(pool, req.user.id, 'can_view_records')) {
-                return res.status(403).json({ error: 'Clinical record viewing permission is required' });
-            }
             const { rows } = await pool.query(
                 `SELECT
                     user_id AS id,
@@ -4463,6 +4736,12 @@ const processNotificationEmailOutbox = async () => {
         }
     }
 };
+
+// JSON 404 for unmatched API routes (instead of Express's HTML error page,
+// which breaks frontend response.json() handling and hides the real URL).
+app.use('/api', (req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
+});
 
 // ========================================
 // START SERVER
