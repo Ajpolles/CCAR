@@ -20,7 +20,6 @@ const ManageAppointmentTypes = lazy(() => import('./pages/admin/ManageAppointmen
 const ManageClinicAvailability = lazy(() => import('./pages/admin/ManageClinicAvailability'));
 const WaitingQueue = lazy(() => import('./pages/admin/WaitingQueue'));
 const StaffSettings = lazy(() => import('./pages/admin/StaffSettings'));
-const AppointmentReports = lazy(() => import('./pages/admin/AppointmentReports'));
 const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/admin/adminDashboard'));
 const SuperAdminDashboard = lazy(() => import('./pages/superadmin/SuperAdminDashboard'));
@@ -109,7 +108,7 @@ function App() {
                             <Route path="/admin/calendar" element={<Navigate to="/admin/appointments" replace />} />
                             <Route path="/admin/waiting-queue" element={<WaitingQueue />} />
                             <Route path="/admin/follow-ups" element={<Navigate to="/admin/appointments" replace />} />
-                            <Route path="/admin/reports" element={<AppointmentReports />} />
+                            <Route path="/admin/reports" element={<Navigate to="/admin/dashboard" replace />} />
                             <Route path="/admin/notifications" element={<Notifications />} />
                             <Route path="/admin/schedules" element={<Navigate to="/admin/clinic-availability" replace />} />
                             <Route path="/admin/appointment-types" element={<ManageAppointmentTypes />} />
@@ -122,8 +121,8 @@ function App() {
                     {/* Super Admin Routes */}
                     <Route element={<RoleProtectedRoute allowedRoles={['super_admin']} />}>
                         <Route path="/super-admin/dashboard" element={<SuperAdminDashboard />} />
-                        <Route path="/super-admin/clinic-availability" element={<ManageClinicAvailability />} />
-                        <Route path="/super-admin/settings" element={<StaffSettings />} />
+                        <Route path="/super-admin/settings" element={<Navigate to="/super-admin/dashboard" replace />} />
+                        <Route path="/super-admin/clinic-availability" element={<Navigate to="/super-admin/dashboard" replace />} />
                     </Route>
 
                     <Route path="/unauthorized" element={<h1>403 - Access Denied</h1>} />

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const reportsPage = await readFile(new URL('../src/pages/admin/AppointmentReports.jsx', import.meta.url), 'utf8');
+const superAdminPage = await readFile(new URL('../src/pages/superadmin/SuperAdminDashboard.jsx', import.meta.url), 'utf8');
 const manageAppointments = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
 const adminDashboard = await readFile(new URL('../src/pages/admin/adminDashboard.jsx', import.meta.url), 'utf8');
 const bookAppointment = await readFile(new URL('../src/pages/student/BookAppointment.jsx', import.meta.url), 'utf8');
@@ -16,10 +16,9 @@ const schema = await readFile(new URL('../backend/schema.sql', import.meta.url),
 const migration009 = await readFile(new URL('../backend/migrations/009_normalize_staff_role.sql', import.meta.url), 'utf8');
 const migration010 = await readFile(new URL('../backend/migrations/010_password_reset_tokens.sql', import.meta.url), 'utf8');
 
-test('appointment reports load filters through the staff-authorized endpoint', () => {
-    assert.ok(reportsPage.includes("apiFetch('/api/admin/appointment-types'"));
-    assert.equal(reportsPage.includes("apiFetch('/api/appointment-types'"), false,
-        'staff pages must not call the student-only appointment-types endpoint');
+test('reporting lives on the Super Admin dashboard analytics', () => {
+    assert.ok(superAdminPage.includes('/api/super-admin/dashboard/analytics'));
+    assert.ok(superAdminPage.includes('/api/super-admin/dashboard'));
 });
 
 test('staff appointment review shows Accept/Refuse without individual-permission gating', () => {
@@ -222,17 +221,30 @@ test('standalone Book Appointments page is retired in favour of the unified page
     assert.ok(studentLayout.includes("to: '/student/appointments'"));
 });
 
-test('standalone Waitlists page retired; waitlist lives inside My Schedule', async () => {
+test('waitlist section removed from the student page (backend waitlist untouched)', async () => {
     const appJsx = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
     const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
     const unified = await readFile(new URL('../src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
-    const waitlistSection = await readFile(new URL('../src/pages/student/Waitlist.jsx', import.meta.url), 'utf8');
     assert.equal(appJsx.includes('element={<Waitlist />}'), false);
     assert.ok(appJsx.includes('path="/student/waitlist" element={<Navigate to="/student/appointments?tab=schedule"'));
     assert.equal(studentLayout.includes('to="/student/waitlist"'), false);
-    assert.ok(unified.includes('WaitlistSection'));
-    assert.ok(waitlistSection.includes("apiFetch('/api/waitlist'"));
-    assert.ok(waitlistSection.includes('/waitlist-offers/'));
+    assert.equal(unified.includes('WaitlistSection'), false, 'waitlist section no longer rendered on the student page');
+    assert.equal(unified.includes("from './Waitlist'"), false, 'waitlist component no longer imported');
+    assert.ok(unified.includes('StudentCalendarPage'), 'My Schedule calendar itself remains');
+    await assert.rejects(readFile(new URL('../src/pages/student/Waitlist.jsx', import.meta.url), 'utf8'), 'student waitlist component-file removed');
+    assert.ok(server.includes('/api/waitlist'), 'backend waitlist endpoints retained');
+});
+
+test('student header elements exist once, in the top bar only', async () => {
+    const layout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const unified = await readFile(new URL('../src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
+    assert.ok(layout.includes('searchNode='), 'doctor search lives in the main top header');
+    assert.ok(layout.includes('onNotifications='), 'notification bell lives in the main top header');
+    assert.ok(layout.includes('onProfile='), 'user chip lives in the main top header');
+    assert.equal(unified.includes('doc-topsearch'), false, 'no duplicate in-page search bar');
+    assert.equal(unified.includes('doc-userchip'), false, 'no duplicate in-page user chip');
+    assert.equal(unified.includes('aria-label="Notifications"'), false, 'no duplicate in-page bell button');
+    assert.equal(unified.includes('<Bell'), false, 'no duplicate bell icon on the page');
 });
 
 test('no duplicate student search bars: only the Appointments doctor search remains', async () => {
@@ -241,7 +253,8 @@ test('no duplicate student search bars: only the Appointments doctor search rema
     const calendar = await readFile(new URL('../src/pages/student/Calendar.jsx', import.meta.url), 'utf8');
     assert.equal(layout.includes('student-topsearch'), false);
     assert.equal(layout.includes('submitSearch'), false);
-    assert.ok(unified.includes('aria-label="Search doctors or specialists"'));
+    assert.ok(layout.includes('aria-label="Search doctors or specialists"'), 'doctor search lives in the top header');
+    assert.equal(unified.includes('aria-label="Search doctors or specialists"'), false, 'no in-page duplicate search');
     assert.equal(calendar.includes('aria-label="Search doctors"'), false);
 });
 
@@ -280,6 +293,18 @@ test('staff shell is locked to the viewport with contained scrolling', async () 
     assert.ok(staffCss.includes('overflow-y: auto'));
 });
 
+test('staff Reports page removed (Super Admin keeps analytics); no staff links remain', async () => {
+    const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+    const layout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    assert.equal(app.includes('AppointmentReports'), false, 'Reports component not routed for staff');
+    assert.ok(app.includes('path="/admin/reports" element={<Navigate to="/admin/dashboard"'), 'old staff Reports URL redirects to dashboard');
+    assert.equal(layout.includes("label: 'Reports'"), false, 'Reports gone from staff nav');
+    for (const rel of ['../src/pages/admin/adminDashboard.jsx', '../src/pages/admin/WaitingQueue.jsx', '../src/pages/admin/PatientRecords.jsx', '../src/pages/admin/ManageAppointmentTypes.jsx']) {
+        const page = await readFile(new URL(rel, import.meta.url), 'utf8');
+        assert.equal(page.includes('/admin/reports'), false, `${rel} must not link to staff reports`);
+    }
+});
+
 test('staff nav drops Follow-ups and Schedules pages; Settings is functional', async () => {
     const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
     const layout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
@@ -308,7 +333,8 @@ test('staff nav drops Follow-ups and Schedules pages; Settings is functional', a
     assert.ok(settings.includes('Profession-Specific Disclaimers'), 'profession disclaimers live on Settings');
     assert.ok(settings.includes("apiFetch(`/api/admin/profession-disclaimers/${encodeURIComponent(professionKey)}`"), 'Settings saves profession disclaimers');
     assert.ok(settings.includes('canonicalSpecialty(user?.position)'), 'staff still only edit their own profession template');
-    assert.ok(app.includes('path="/super-admin/settings"'), 'Super Admin keeps a Settings route for disclaimer management');
+    assert.ok(app.includes('path="/super-admin/settings" element={<Navigate to="/super-admin/dashboard"'), 'Super Admin Settings route removed (redirects to dashboard)');
+    assert.ok(app.includes('path="/super-admin/clinic-availability" element={<Navigate to="/super-admin/dashboard"'), 'Super Admin Clinic Availability route removed (redirects to dashboard)');
 });
 
 test('clinic availability keeps only schedules and exceptions; policies moved or removed', async () => {
@@ -328,6 +354,27 @@ test('clinic availability keeps only schedules and exceptions; policies moved or
     assert.ok(clinicPage.includes('/api/admin/schedules'), 'schedule API wiring stays');
 });
 
+test('specified pages use system blue, not decorative teal/light-green accents', async () => {
+    const decorativeGreens = ['#def3e4', '#e6fbf7', '#12b5a5', '#0b6e63', '#1e9e57', '#177245', '#3aa564', '#1e4d31', '#3d7a56'];
+    for (const rel of [
+        '../src/pages/student/Appointments.css',
+        '../src/components/AppointmentCalendar.css',
+        '../src/pages/admin/PatientRecords.css',
+        '../src/pages/admin/PatientRecords.jsx',
+        '../src/pages/admin/WaitingQueue.css',
+        '../src/pages/admin/WaitingQueue.jsx',
+        '../src/pages/admin/AppointmentTypes.css',
+        '../src/pages/admin/ClinicAvailability.css'
+    ]) {
+        const page = await readFile(new URL(rel, import.meta.url), 'utf8');
+        for (const hex of decorativeGreens) {
+            // Status "active/in-consultation" badges are decorative accents here;
+            // semantic completed/success greens in shared files are out of scope.
+            assert.equal(page.toLowerCase().includes(hex), false, `${rel} must not contain decorative ${hex}`);
+        }
+    }
+});
+
 test('all time displays use the shared 12-hour formatter; time inputs are en-US', async () => {
     const util = await readFile(new URL('../src/utils/timeFormat.js', import.meta.url), 'utf8');
     assert.ok(util.includes('formatTime12'));
@@ -336,7 +383,6 @@ test('all time displays use the shared 12-hour formatter; time inputs are en-US'
         '../src/pages/student/BookAppointment.jsx',
         '../src/pages/student/Calendar.jsx',
         '../src/pages/student/Dashboard.jsx',
-        '../src/pages/student/Waitlist.jsx',
         '../src/pages/student/Appointments.jsx',
         '../src/pages/admin/DoctorCalendar.jsx',
         '../src/pages/admin/ManageClinicAvailability.jsx'

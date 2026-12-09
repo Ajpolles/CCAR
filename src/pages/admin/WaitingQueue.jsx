@@ -161,7 +161,7 @@ export default function WaitingQueue() {
 
     const statCards = [
         { label: 'Patients In Queue', value: waitingEntries.length, icon: <Users size={24} />, bg: '#e8f1fe', color: '#2f54d8' },
-        { label: 'Currently In Consultation', value: consultingEntries.length, icon: <Stethoscope size={24} />, bg: '#def3e4', color: '#1e9e57' },
+        { label: 'Currently In Consultation', value: consultingEntries.length, icon: <Stethoscope size={24} />, bg: '#e3eefc', color: '#0b4fd6' },
         { label: 'Completed Today', value: completedToday, icon: <CheckCircle size={24} />, bg: '#fdeeda', color: '#b97d10' },
         { label: 'Average Waiting Time', value: averageWaitSeconds === null ? '—' : `~ ${formatDuration(averageWaitSeconds)}`, icon: <Clock size={24} />, bg: '#fdeeda', color: '#b97d10' }
     ];
@@ -169,8 +169,7 @@ export default function WaitingQueue() {
     const quickActions = [
         { label: 'Call Next Patient', icon: <Phone size={22} />, action: () => nextEntry && updateStatus(nextEntry, 'called'), disabled: !nextEntry },
         { label: 'View Appointments', icon: <CalendarDays size={22} />, action: () => navigate('/admin/appointments'), disabled: false },
-        { label: 'View Reports', icon: <Activity size={22} />, action: () => navigate('/admin/reports'), disabled: false },
-        { label: 'Clinic Settings', icon: <Settings size={22} />, action: () => navigate('/admin/clinic-availability'), disabled: false }
+        { label: 'Clinic Availability', icon: <Settings size={22} />, action: () => navigate('/admin/clinic-availability'), disabled: false }
     ];
 
     return <div className="dashboard-container dash-page wq-page">

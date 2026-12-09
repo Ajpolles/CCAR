@@ -136,7 +136,7 @@
     display: inline-flex; align-items: center; justify-content: center;
     background: #eef4fe; color: #2f9df4;
 }
-.staff-activity-icon-green { background: #def3e4; color: #1e9e57; }
+.staff-activity-icon-green { background: #e3eefc; color: #0b4fd6; }
 .staff-activity-icon-red { background: #fdeaea; color: #d13d3d; }
 .staff-activity-time { margin-left: auto; color: #8a93b8; font-size: 0.78rem; white-space: nowrap; }
 

@@ -1,0 +1,276 @@
+/* CCARS global card/modal design system — reference: Appointment Details modal.
+   Loaded last from main.jsx; doubled-class selectors outrank page styles so
+   every existing card/modal class follows the same visual language. */
+:root {
+    --ccars-card-radius: 18px;
+    --ccars-modal-radius: 18px;
+    --ccars-card-border: #e6e8f0;
+    --ccars-card-shadow: 0 2px 10px rgba(35, 41, 70, 0.05);
+    --ccars-modal-shadow: 0 24px 60px rgba(10, 35, 80, 0.25);
+    --ccars-info-bg: #eef4fc;
+    --ccars-info-border: #d7e6f8;
+}
+
+/* ---- Cards (all roles/pages) ---- */
+.section-card.section-card,
+.card-panel.card-panel,
+.dash-card.dash-card,
+.ca-card.ca-card,
+.at-card.at-card,
+.st-card.st-card,
+.wq-panel.wq-panel:not(.wq-consulting),
+.pr-panel.pr-panel,
+.stat-card-modern.stat-card-modern {
+    background: #ffffff;
+    border: 1px solid var(--ccars-card-border);
+    border-radius: var(--ccars-card-radius);
+    box-shadow: var(--ccars-card-shadow);
+}
+
+/* ---- Modal containers ---- */
+.modal-overlay.modal-overlay,
+.cc-modal-overlay.cc-modal-overlay,
+.ca-modal-overlay.ca-modal-overlay,
+.at-modal-overlay.at-modal-overlay {
+    background: rgba(10, 27, 54, 0.5);
+    backdrop-filter: blur(3px);
+}
+.modal-card.modal-card,
+.modal-content.modal-content,
+.cc-modal.cc-modal,
+.ca-modal.ca-modal,
+.at-modal.at-modal {
+    background: #ffffff;
+    border: 1px solid #dfe7f2;
+    border-radius: var(--ccars-modal-radius);
+    box-shadow: var(--ccars-modal-shadow);
+}
+
+/* ---- Modal form controls ---- */
+.modal-card input:not([type="checkbox"]):not([type="radio"]),
+.modal-card select,
+.modal-card textarea,
+.modal-content input:not([type="checkbox"]):not([type="radio"]),
+.modal-content select,
+.modal-content textarea,
+.cc-modal input:not([type="checkbox"]):not([type="radio"]),
+.cc-modal select,
+.cc-modal textarea,
+.ca-modal input:not([type="checkbox"]):not([type="radio"]),
+.ca-modal select,
+.ca-modal textarea,
+.at-modal input:not([type="checkbox"]):not([type="radio"]),
+.at-modal select,
+.at-modal textarea {
+    border: 1px solid #d5e1f0;
+    border-radius: 11px;
+    background: #ffffff;
+}
+.modal-card input:focus-visible,
+.modal-card select:focus-visible,
+.modal-card textarea:focus-visible,
+.modal-content input:focus-visible,
+.modal-content select:focus-visible,
+.modal-content textarea:focus-visible,
+.cc-modal input:focus-visible,
+.cc-modal select:focus-visible,
+.cc-modal textarea:focus-visible,
+.ca-modal input:focus-visible,
+.ca-modal select:focus-visible,
+.ca-modal textarea:focus-visible,
+.at-modal input:focus-visible,
+.at-modal select:focus-visible,
+.at-modal textarea:focus-visible {
+    outline: none;
+    border-color: #2f6fed;
+    box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.15);
+}
+
+/* ---- Modal close buttons: bordered square ---- */
+.modal-card .modal-close-btn,
+.cc-modal .cc-navbtn,
+.ca-modal .ca-modal-close,
+.at-modal .at-modal-close {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    border: 1px solid #e3e9f2;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #5a648c;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.modal-card .modal-close-btn:hover,
+.cc-modal .cc-navbtn:hover,
+.ca-modal .ca-modal-close:hover,
+.at-modal .at-modal-close:hover {
+    background: #f0f6fe;
+    color: #1c2138;
+}
+
+/* ---- Appointment Details modal (reference layout) ---- */
+.appt-details-modal .cc-modal-body { padding-top: 4px; }
+.appt-details-head { display: flex; align-items: center; gap: 12px; }
+.appt-details-logo {
+    width: 42px; height: 42px; border-radius: 12px; flex: 0 0 42px;
+    background: #0b4fd6; color: #ffffff;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.appt-details-head h2 { margin: 0; font-size: 1.18rem; font-weight: 800; color: #14213d; }
+.appt-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 16px; }
+.appt-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 13px; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 700;
+    background: #e8f0fe; color: #0b4fd6;
+    text-transform: capitalize;
+}
+.appt-chip-id { background: #e8f0fe; color: #0b4fd6; text-transform: none; }
+.appt-chip-status.is-amber { background: #fdf3d7; color: #8a6108; }
+.appt-chip-status.is-blue { background: #e8f0fe; color: #0b4fd6; }
+.appt-chip-status.is-green { background: #e2f4e8; color: #177245; }
+.appt-chip-status.is-purple { background: #f1eaff; color: #6d28d9; }
+.appt-chip-status.is-red { background: #fdecec; color: #b42323; }
+.appt-chip-status.is-gray { background: #eef1f6; color: #5a648c; }
+.appt-info-box {
+    background: var(--ccars-info-bg);
+    border: 1px solid var(--ccars-info-border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    display: grid; gap: 9px;
+    color: #1c2138; font-size: 0.94rem; font-weight: 600;
+}
+.appt-info-box > span { display: flex; align-items: center; gap: 10px; }
+.appt-info-box svg { color: #33435c; flex: 0 0 auto; }
+.appt-people {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
+    padding: 18px 0; border-bottom: 1px solid #edf1f7;
+}
+.appt-people h3 { margin: 0 0 10px; font-size: 0.92rem; font-weight: 800; color: #14213d; }
+.appt-person { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.appt-person-avatar {
+    width: 42px; height: 42px; border-radius: 999px; flex: 0 0 42px;
+    background: #dbe7fd; color: #3d4b85;
+    font-weight: 700; font-size: 0.82rem;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.appt-person-name { font-weight: 700; color: #14213d; overflow-wrap: anywhere; }
+.appt-person-sub { font-size: 0.82rem; color: #8a93b8; overflow-wrap: anywhere; }
+.appt-reason { padding: 16px 0 4px; }
+.appt-reason h3 { margin: 0 0 8px; font-size: 0.92rem; font-weight: 800; color: #14213d; }
+.appt-reason p { margin: 0; color: #33435c; line-height: 1.6; }
+.appt-alert {
+    display: flex; align-items: flex-start; gap: 10px;
+    background: var(--ccars-info-bg); border: 1px solid var(--ccars-info-border);
+    border-radius: 12px; padding: 12px 15px; margin: 14px 0 0;
+    color: #24365c; font-size: 0.9rem; line-height: 1.55;
+}
+.appt-alert svg { color: #0b4fd6; flex: 0 0 auto; margin-top: 1px; }
+.appt-stepper {
+    list-style: none; margin: 26px 4px 4px; padding: 0;
+    display: grid; grid-template-columns: repeat(5, 1fr);
+}
+.appt-stepper-item { position: relative; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.appt-stepper-item::before {
+    content: ''; position: absolute; top: 11px; left: -50%; width: 100%; height: 2px; background: #dbe3ee;
+}
+.appt-stepper-item:first-child::before { display: none; }
+.appt-stepper-item.is-done::before,
+.appt-stepper-item.is-current::before { background: #2f9df4; }
+.appt-stepper-dot {
+    position: relative; z-index: 1;
+    width: 24px; height: 24px; border-radius: 999px;
+    border: 2px solid #cbd5e1; background: #ffffff; color: #ffffff;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.appt-stepper-item.is-done .appt-stepper-dot { background: #2f9df4; border-color: #2f9df4; }
+.appt-stepper-item.is-current .appt-stepper-dot { background: #0b4fd6; border-color: #0b4fd6; }
+.appt-stepper-label { font-size: 0.8rem; color: #8a93b8; }
+.appt-stepper-item.is-current .appt-stepper-label { font-weight: 800; color: #14213d; }
+.appt-stepper-item.is-done .appt-stepper-label { color: #33435c; font-weight: 600; }
+.appt-modal-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 22px; border-top: 1px solid #edf1f7;
+}
+.appt-done-btn {
+    margin-left: auto;
+    background: #0b4fd6; color: #ffffff; border: none; border-radius: 10px;
+    padding: 11px 26px; font-size: 0.92rem; font-weight: 700; cursor: pointer;
+}
+.appt-done-btn:hover { background: #083a9e; }
+
+.appt-details-modal .cc-modal-note {
+    background: var(--ccars-info-bg);
+    border: 1px solid var(--ccars-info-border);
+    border-radius: 12px;
+    padding: 12px 15px;
+    color: #24365c;
+    font-size: 0.9rem;
+    line-height: 1.55;
+}
+
+/* ---- Student booking modal (embedded form) ---- */
+.doc-modal-overlay.doc-modal-overlay { background: rgba(10, 27, 54, 0.5); backdrop-filter: blur(3px); }
+.doc-modal.doc-modal {
+    background: #ffffff;
+    border: 1px solid #dfe7f2;
+    border-radius: var(--ccars-modal-radius);
+    box-shadow: var(--ccars-modal-shadow);
+}
+.doc-modal .doc-modal-head {
+    justify-content: flex-start;
+    text-align: left;
+    padding: 18px 64px 16px 22px;
+}
+.doc-modal .doc-modal-head .doc-iconbtn {
+    width: 36px; height: 36px; border-radius: 10px;
+    border: 1px solid #e3e9f2; background: #ffffff; color: #5a648c;
+}
+.doc-modal .doc-modal-head .doc-iconbtn:hover { background: #f0f6fe; color: #1c2138; }
+.booking-embedded { width: 100%; max-width: 640px; margin-inline: auto; }
+.booking-embedded .appointment-form { display: grid; gap: 16px; }
+.booking-subcard {
+    background: #fbfcfe;
+    border: 1px solid #e3e9f2;
+    border-radius: 14px;
+    padding: 16px 18px;
+    display: grid; gap: 8px;
+}
+.booking-subcard h3 { margin: 0; font-size: 0.98rem; font-weight: 800; color: #14213d; }
+.booking-subcard p { margin: 0; color: #475569; overflow-wrap: anywhere; }
+.doc-modal-body .booking-embedded .form-group { align-items: stretch; text-align: left; }
+.doc-modal-body .booking-embedded .form-group label { text-align: left; }
+.doc-modal-body .booking-embedded .form-group input,
+.doc-modal-body .booking-embedded .form-group select,
+.doc-modal-body .booking-embedded .form-group textarea {
+    max-width: none;
+    margin-inline: 0;
+    text-align: left;
+}
+.doc-modal-body .booking-embedded .form-group input[type="date"],
+.doc-modal-body .booking-embedded .form-group input[type="time"],
+.doc-modal-body .booking-embedded .form-group select#time { text-align: left; }
+.doc-modal-body .booking-embedded .submit-btn { border-radius: 10px; }
+
+/* ---- Profession disclaimer dialog (inside booking) ---- */
+.profession-disclaimer-overlay.profession-disclaimer-overlay {
+    background: rgba(10, 27, 54, 0.5);
+    backdrop-filter: blur(3px);
+}
+.profession-disclaimer-card.profession-disclaimer-card {
+    background: #ffffff;
+    border: 1px solid #dfe7f2;
+    border-radius: var(--ccars-modal-radius);
+    box-shadow: var(--ccars-modal-shadow);
+}
+
+@media (max-width: 640px) {
+    .appt-people { grid-template-columns: 1fr; }
+    .appt-stepper-label { font-size: 0.68rem; }
+    .appt-modal-footer { flex-wrap: wrap; }
+    .modal-card.modal-card, .cc-modal.cc-modal, .ca-modal.ca-modal, .at-modal.at-modal {
+        border-radius: 0;
+    }
+}

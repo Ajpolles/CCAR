@@ -50,8 +50,8 @@
     border: 1px solid #e0e4f0; background: #ffffff; border-radius: 12px;
     min-height: 44px; padding: 9px 14px; font-size: 0.88rem; font-weight: 600; color: #39406b; cursor: pointer;
 }
-.st-toggle:has(input:checked) { background: #e6fbf7; border-color: #12b5a5; color: #0b6e63; }
-.st-toggle input { accent-color: #12b5a5; }
+.st-toggle:has(input:checked) { background: #e8f0fe; border-color: #0b4fd6; color: #0b4fd6; }
+.st-toggle input { accent-color: #0b4fd6; }
 .st-unread-badge {
     display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 12px;
     background: #e8f1fe; color: #2f54d8; font-size: 0.8rem; font-weight: 700;

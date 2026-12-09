@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Search } from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
 import { apiFetch } from '../services/api';
 import TopNavigation from './TopNavigation';
@@ -29,7 +30,7 @@ export default function StudentLayout() {
     const isFindDoctors = location.pathname === '/student/appointments' && !isSchedule;
 
     return (
-        <div className="topnav-shell">
+        <div className="topnav-shell student-shell">
             <TopNavigation
                 logoLabel="CCAR — Student Overview"
                 onLogo={() => navigate('/student/dashboard')}
@@ -39,8 +40,24 @@ export default function StudentLayout() {
                     { label: 'My Health Records', to: '/student/records' },
                     { label: 'My Appointments', to: '/student/appointments?tab=schedule', active: isSchedule }
                 ]}
+                searchNode={(
+                    <label className="topnav-search">
+                        <Search size={16} />
+                        <input
+                            aria-label="Search doctors or specialists"
+                            placeholder="Search doctors or specialist…"
+                            value={new URLSearchParams(location.search).get('search') || ''}
+                            onChange={event => {
+                                const params = new URLSearchParams(location.search);
+                                if (event.target.value) params.set('search', event.target.value);
+                                else params.delete('search');
+                                params.delete('tab');
+                                navigate(`/student/appointments?${params}`, { replace: true });
+                            }}
+                        />
+                    </label>
+                )}
                 unreadCount={unreadCount}
-                onMessages={() => navigate('/student/notifications')}
                 onNotifications={() => navigate('/student/notifications')}
                 userName={user?.name}
                 userSubtitle="Patient"

@@ -240,12 +240,12 @@
 /* Color Utilities */
 .bg-blue-light { background: #eff6ff; }
 .bg-orange-light { background: #fff7ed; }
-.bg-green-light { background: #f0fdf4; }
+.bg-green-light { background: #e8f0fe; }
 .bg-purple-light { background: #faf5ff; }
 .bg-red-light { background: #fef2f2; }
 .text-blue { color: #3b82f6; }
 .text-orange { color: #f97316; }
-.text-green { color: #10b981; }
+.text-green { color: #0b4fd6; }
 .text-purple { color: #a855f7; }
 .text-red { color: #ef4444; }
 .empty-text { color: #94a3b8; font-size: 0.85rem; text-align: center; padding: 20px; }
@@ -285,7 +285,7 @@
 .quick-action-btn:hover, .action-view-btn:hover { background: #f1f8f7; border-color: #b6d8d5; }
 .form-card { padding: clamp(18px, 3vw, 26px); }
 .form-group input, .form-group select, .form-group textarea { min-height: 44px; border-color: #bdced1; border-radius: 9px; background: #fff; color: var(--ccars-ink); }
-.form-group input:focus, .form-group select:focus, .form-group textarea:focus { outline: 0; border-color: var(--ccars-brand); box-shadow: 0 0 0 3px rgba(17,124,120,.14); }
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus { outline: 0; border-color: var(--ccars-brand); box-shadow: 0 0 0 3px rgba(11,79,214,.14); }
 .submit-btn { min-height: 46px; border-radius: 9px; background: var(--ccars-brand); }
 .submit-btn:hover { background: var(--ccars-brand-strong); }
 .alert-error { color: #8f3039; }
@@ -304,7 +304,7 @@
 .bg-red-light { background: #ffebec; }
 .text-blue { color: #315e9b; }
 .text-orange { color: #9b6014; }
-.text-green { color: #16805b; }
+.text-green { color: #0b4fd6; }
 .text-purple { color: #7050a5; }
 .text-red { color: #b6404a; }
 @media (max-width: 760px) {

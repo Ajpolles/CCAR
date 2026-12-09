@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Bell, HeartPulse, LogOut, Mail } from 'lucide-react';
+import { Bell, HeartPulse, LogOut } from 'lucide-react';
 import './TopNavigation.css';
 
 const initials = (name) => String(name || '?').split(/\s+/).map(part => part.charAt(0)).slice(0, 2).join('').toUpperCase();
@@ -9,7 +9,7 @@ const initials = (name) => String(name || '?').split(/\s+/).map(part => part.cha
 // control rendered here performs a real action supplied by the parent layout.
 export default function TopNavigation({
     logoLabel, onLogo, items = [], searchNode = null,
-    unreadCount = 0, onMessages, onNotifications,
+    unreadCount = 0, onNotifications,
     userName, userSubtitle, onProfile, onLogout
 }) {
     return (
@@ -28,9 +28,6 @@ export default function TopNavigation({
             </div>
             {searchNode}
             <div className="topnav-actions">
-                {onMessages && (
-                    <button type="button" className="topnav-iconbtn" aria-label="Messages" onClick={onMessages}><Mail size={18} /></button>
-                )}
                 {onNotifications && (
                     <button
                         type="button"

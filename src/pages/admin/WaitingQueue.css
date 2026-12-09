@@ -67,7 +67,7 @@
 }
 .wq-status-waiting { background: #e8f1fe; color: #2f54d8; }
 .wq-status-called { background: #fdf0c9; color: #8a5c00; }
-.wq-status-in_consultation { background: #def3e4; color: #177245; }
+.wq-status-in_consultation { background: #e3eefc; color: #0b4fd6; }
 .wq-view-btn {
     border: 1px solid #dbe7fd; background: #eef4fe; color: #2f54d8; border-radius: 999px;
     padding: 5px 14px; font-weight: 600; font-size: 0.8rem; cursor: pointer;
@@ -130,11 +130,11 @@
     display: inline-flex; align-items: center; justify-content: center;
     background: #eef4fe; color: #2f9df4;
 }
-.wq-activity-icon-green { background: #def3e4; color: #1e9e57; }
+.wq-activity-icon-green { background: #e3eefc; color: #0b4fd6; }
 .wq-activity-icon-red { background: #fdeaea; color: #d13d3d; }
 .wq-activity-time { margin-left: auto; color: #8a93b8; font-size: 0.78rem; white-space: nowrap; }
 
-.wq-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.wq-quick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .wq-quick-tile {
     display: grid; justify-items: center; gap: 8px; text-align: center;
     background: #f4f9fe; border: 1px solid #e6e8f0; border-radius: 16px;

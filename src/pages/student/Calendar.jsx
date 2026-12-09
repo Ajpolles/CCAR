@@ -1,10 +1,12 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { CalendarDays, Clock3, HeartPulse, MapPin, X } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
+import { formatStatusLabel } from '../../utils/statusLabel';
 import { formatMinutes12, formatTime12 } from '../../utils/timeFormat';
 import AppointmentCalendar from '../../components/AppointmentCalendar';
+import AppointmentStepper from '../../components/AppointmentStepper';
 import { addDays, getMonday, toDateKey } from '../../components/calendarUtils';
 
 const parseMinutes = (value) => {
@@ -351,25 +353,55 @@ export default function StudentCalendar() {
         />
         {selectedAppt && (
             <div className="cc-modal-overlay" onClick={event => { if (event.target === event.currentTarget) setSelectedAppt(null); }}>
-                <div className="cc-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-appt-title">
-                    <div className="cc-modal-head">
-                        <h2 id="calendar-appt-title">
-                            {selectedAppt.appointment_type_name || 'Clinic appointment'}
-                            {isAdvanceSelected && <span className="cc-event cc-event--advance cc-modal-badge">Advance request</span>}
-                        </h2>
+                <div className="cc-modal appt-details-modal" role="dialog" aria-modal="true" aria-labelledby="calendar-appt-title">
+                    <div className="cc-modal-head appt-details-head">
+                        <span className="appt-details-logo" aria-hidden="true"><HeartPulse size={22} /></span>
+                        <h2 id="calendar-appt-title">Appointment Details</h2>
                         <button type="button" className="cc-navbtn" onClick={() => setSelectedAppt(null)} aria-label="Close appointment details"><X size={18} /></button>
                     </div>
                     <div className="cc-modal-body">
                         {actionMessage && <p role="status" className="cc-modal-success">{actionMessage}</p>}
                         {detailsError && <p role="alert" className="cc-modal-error">{detailsError}</p>}
                         {detailsLoading && <p role="status">Loading appointment details…</p>}
+                        <div className="appt-chips">
+                            <span className="appt-chip appt-chip-id">Appointment ID: #{selectedAppt.reference_number || '—'}</span>
+                            <span className={`appt-chip appt-chip-status ${status === 'checked_in' || status === 'late' || status === 'pending' ? 'is-amber' : status === 'confirmed' ? 'is-blue' : status === 'completed' ? 'is-green' : status === 'in_consultation' ? 'is-purple' : 'is-red'}`}>{formatStatusLabel(selectedAppt.status)}</span>
+                            <span className="appt-chip">{selectedAppt.appointment_type_name || 'Clinic appointment'}</span>
+                            {isAdvanceSelected && <span className="appt-chip appt-chip-status is-amber">Advance request</span>}
+                        </div>
+                        <div className="appt-info-box">
+                            <span><CalendarDays size={17} /> {new Date(`${String(selectedAppt.appointment_date).slice(0, 10)}T00:00:00`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span>
+                            <span><Clock3 size={17} /> {formatMinutes12(selectedStart)} – {formatMinutes12(selectedStart + selectedDuration)} ({selectedDuration} minutes)</span>
+                            <span><MapPin size={17} /> Campus Health Center{selectedAppt.admin_position ? ` · ${selectedAppt.admin_position}` : ''}</span>
+                        </div>
+                        <div className="appt-people">
+                            <div>
+                                <h3>Healthcare Provider</h3>
+                                <div className="appt-person">
+                                    <span className="appt-person-avatar">{initials(selectedAppt.admin_first_name, selectedAppt.admin_last_name)}</span>
+                                    <span>
+                                        <span className="appt-person-name">{`${selectedAppt.admin_first_name || ''} ${selectedAppt.admin_last_name || ''}`.trim() || 'Clinic staff to be assigned'}</span>
+                                        <br /><span className="appt-person-sub">{selectedAppt.admin_position || selectedAppt.appointment_type_name || 'Campus Clinic'}</span>
+                                    </span>
+                                </div>
+                            </div>
+                            <div>
+                                <h3>Patient Details</h3>
+                                <div className="appt-person">
+                                    <span className="appt-person-avatar">{initials(user?.name?.split(' ')[0], user?.name?.split(' ').slice(1).join(' '))}</span>
+                                    <span>
+                                        <span className="appt-person-name">{user?.name || 'Student'}</span>
+                                        <br /><span className="appt-person-sub">Student ID: #{user?.student_number || '—'}</span>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="appt-reason">
+                            <h3>Reason for Visit</h3>
+                            <p>{selectedAppt.reason || '—'}</p>
+                        </div>
+                        <AppointmentStepper status={status} attendanceStatus={details?.attendance?.status} />
                         <dl className="cc-fields">
-                            <div><dt>Reference</dt><dd>{selectedAppt.reference_number || '—'}</dd></div>
-                            <div><dt>Status</dt><dd>{String(selectedAppt.status || '').replace(/_/g, ' ')}{isAdvanceSelected ? ' — not yet confirmed' : ''}</dd></div>
-                            <div><dt>Doctor / Staff</dt><dd>{`${selectedAppt.admin_first_name || ''} ${selectedAppt.admin_last_name || ''}`.trim() || 'Clinic staff to be assigned'}</dd></div>
-                            <div><dt>Date</dt><dd>{String(selectedAppt.appointment_date).slice(0, 10)}</dd></div>
-                            <div><dt>Time</dt><dd>{formatMinutes12(selectedStart)}–{formatMinutes12(selectedStart + selectedDuration)}</dd></div>
-                            <div><dt>Reason</dt><dd>{selectedAppt.reason || '—'}</dd></div>
                             {extraFields.map(([key, value]) => (
                                 <div key={key}><dt>{key.replace(/_/g, ' ')}</dt><dd>{String(value)}</dd></div>
                             ))}
@@ -482,12 +514,16 @@ export default function StudentCalendar() {
                                 <strong>Appointment history</strong>
                                 {details.history.map(item => (
                                     <p key={item.id} style={{ margin: '6px 0 0' }}>
-                                        {item.previous_status ? `${String(item.previous_status).replace(/_/g, ' ')} → ` : ''}{String(item.new_status).replace(/_/g, ' ')}
+                                        {item.previous_status ? `${formatStatusLabel(item.previous_status)} → ` : ''}{formatStatusLabel(item.new_status)}
                                         {item.reason ? ` — ${item.reason}` : ''} <small>({item.created_at ? new Date(item.created_at).toLocaleString('en-US') : ''})</small>
                                     </p>
                                 ))}
                             </div>
                         )}
+                    </div>
+                    <div className="appt-modal-footer">
+                        <span />
+                        <button type="button" className="appt-done-btn" onClick={() => setSelectedAppt(null)}>Done / Close</button>
                     </div>
                 </div>
             </div>

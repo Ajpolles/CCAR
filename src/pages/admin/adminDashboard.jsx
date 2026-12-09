@@ -1,9 +1,10 @@
 import { apiFetch } from '../../services/api';
+import { formatStatusLabel } from '../../utils/statusLabel';
 import { useEffect, useMemo, useState, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import {
-    Activity, BarChart3, CalendarCheck, CalendarDays, CheckCircle, Clock, Settings, Users
+    Activity, CalendarCheck, CalendarDays, CheckCircle, Clock, Settings, Users
 } from 'lucide-react';
 import '../student/DashboardRefresh.css';
 import './StaffOverview.css';
@@ -38,7 +39,7 @@ const getStatusBadge = (status) => {
     if (lower === 'checked_in') return <span className="status-badge badge-confirmed">Checked In</span>;
     if (lower === 'in_consultation') return <span className="status-badge badge-pending">In Consultation</span>;
     if (lower === 'completed') return <span className="status-badge badge-completed">Completed</span>;
-    if (lower === 'cancelled' || lower === 'rejected' || lower === 'no_show') return <span className="status-badge badge-cancelled">{String(status).replace(/_/g, ' ')}</span>;
+    if (lower === 'cancelled' || lower === 'rejected' || lower === 'no_show') return <span className="status-badge badge-cancelled">{formatStatusLabel(status)}</span>;
     return <span className="status-badge badge-default">{status || 'Unknown'}</span>;
 };
 
@@ -138,15 +139,15 @@ export default function AdminDashboard() {
     const statCards = [
         { title: 'Total Appointments', value: appointments.length, icon: <CalendarDays size={22} />, bg: '#e8f1fe', color: '#2f54d8', path: '/admin/appointments' },
         { title: "Today's Appointments", value: todayAppointments.length, icon: <Users size={22} />, bg: '#e8f1fe', color: '#2f54d8', path: '/admin/appointments' },
-        { title: 'Completed', value: completedCount, icon: <CheckCircle size={22} />, bg: '#def3e4', color: '#1e9e57', path: '/admin/appointments?status=completed' },
+        { title: 'Completed', value: completedCount, icon: <CheckCircle size={22} />, bg: '#e3eefc', color: '#0b4fd6', path: '/admin/appointments?status=completed' },
         { title: 'Pending', value: pendingAll.length, icon: <Clock size={22} />, bg: '#fdf0c9', color: '#b97d10', path: '/admin/appointments?status=pending' }
     ];
 
     const quickActions = [
         { label: 'Appointments', icon: <CalendarCheck size={24} />, path: '/admin/appointments' },
         { label: 'Patient Records', icon: <Users size={24} />, path: '/admin/records' },
-        { label: 'View Reports', icon: <BarChart3 size={24} />, path: '/admin/reports' },
-        { label: 'Clinic Settings', icon: <Settings size={24} />, path: '/admin/clinic-availability' }
+        { label: 'Clinic Settings', icon: <Settings size={24} />, path: '/admin/clinic-availability' },
+        { label: 'Clinic Availability', icon: <CalendarDays size={24} />, path: '/admin/clinic-availability' }
     ];
 
     const activityIcon = (action) => {

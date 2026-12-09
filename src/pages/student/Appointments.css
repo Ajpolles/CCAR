@@ -1,5 +1,5 @@
 /* Unified Student Appointments page — Doctor Selection screenshot theme:
-   clean white/light-gray surfaces, teal accents, rounded cards. */
+   clean white/light-gray surfaces, blue accents, rounded cards. */
 .doc-page {
     background: #f7f8fa;
     border-radius: 18px;
@@ -17,42 +17,6 @@
 }
 
 .doc-title { font-size: 1.55rem; font-weight: 700; margin: 0; color: #1c2138; flex: 1 1 auto; }
-
-.doc-topsearch {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: #ffffff;
-    border: 1px solid #e3e6ef;
-    border-radius: 999px;
-    padding: 10px 18px;
-    min-width: 240px;
-    flex: 0 1 360px;
-    color: #9aa1b5;
-    box-shadow: 0 1px 2px rgba(35, 41, 70, 0.04);
-}
-
-.doc-topsearch input { border: none; outline: none; background: transparent; width: 100%; font-size: 0.92rem; }
-
-.doc-iconbtn {
-    width: 42px; height: 42px; border-radius: 12px; flex: 0 0 42px;
-    border: 1px solid #e3e6ef; background: #ffffff; color: #5a648c;
-    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
-}
-.doc-iconbtn:hover { background: #f0fdfb; }
-
-.doc-userchip {
-    display: inline-flex; align-items: center; gap: 10px;
-    border: 1px solid #e3e6ef; background: #ffffff; border-radius: 999px;
-    padding: 5px 16px 5px 6px; cursor: pointer; color: inherit;
-}
-.doc-userchip:hover { background: #f0fdfb; }
-.doc-userchip-avatar {
-    width: 34px; height: 34px; border-radius: 50%; background: #c9d4f5; color: #3d4b85;
-    font-weight: 700; font-size: 0.78rem; display: inline-flex; align-items: center; justify-content: center;
-}
-.doc-userchip-text { display: grid; line-height: 1.15; text-align: left; }
-.doc-userchip-text small { color: #8a93b8; font-size: 0.7rem; }
 
 .doc-category-label { font-weight: 600; margin: 0 6px 10px; color: #2b3352; }
 
@@ -90,7 +54,7 @@
 }
 
 .doc-chip:hover { background: #f0fdfb; }
-.doc-chip-active { border-color: #12b5a5; color: #0b6e63; background: #e6fbf7; }
+.doc-chip-active { border-color: #0b4fd6; color: #0b4fd6; background: #e8f0fe; }
 .doc-chip-suggested { border-color: #5b7fe8; color: #2f54d8; background: #eef2fe; }
 .doc-chip-suggested.doc-chip-active { background: #dbe7fd; }
 
@@ -125,7 +89,7 @@
 }
 
 .doc-card:hover { background: #f7fbfb; }
-.doc-card-selected { border-color: #12b5a5; box-shadow: 0 4px 14px rgba(18, 181, 165, 0.14); }
+.doc-card-selected { border-color: #0b4fd6; box-shadow: 0 4px 14px rgba(11, 79, 214, 0.14); }
 
 .doc-card-head { display: flex; align-items: center; gap: 12px; }
 .doc-avatar {
@@ -135,7 +99,7 @@
 }
 .doc-card-name { font-weight: 700; font-size: 0.95rem; }
 .doc-card-spec { font-size: 0.8rem; color: #6b7396; }
-.doc-card-avail { font-size: 0.78rem; color: #0b6e63; font-weight: 600; margin-top: 6px; }
+.doc-card-avail { font-size: 0.78rem; color: #0b4fd6; font-weight: 600; margin-top: 6px; }
 .doc-card-none { font-size: 0.78rem; color: #8a93b8; margin-top: 6px; }
 
 .doc-profile {
@@ -162,7 +126,7 @@
 .doc-profile-spec { color: #6b7396; margin-top: 2px; }
 .doc-book-btn {
     margin-left: auto;
-    background: #12b5a5;
+    background: #0b4fd6;
     color: #ffffff;
     border: none;
     border-radius: 999px;
@@ -181,7 +145,7 @@
     border: 1px solid #e0e4f0; background: #f7f8fa; border-radius: 999px;
     padding: 7px 14px; font-size: 0.82rem; font-weight: 600; color: #39406b; cursor: pointer;
 }
-.doc-service-chip-active { border-color: #12b5a5; background: #e6fbf7; color: #0b6e63; }
+.doc-service-chip-active { border-color: #0b4fd6; background: #e8f0fe; color: #0b4fd6; }
 
 .doc-concern { display: grid; gap: 6px; }
 .doc-concern input {
@@ -212,7 +176,7 @@
 }
 
 .doc-tab:hover { background: #f0fdfb; }
-.doc-tab-active { border-color: #12b5a5; color: #0b6e63; background: #e6fbf7; }
+.doc-tab-active { border-color: #0b4fd6; color: #0b4fd6; background: #e8f0fe; }
 
 .doc-modal-overlay {
     position: fixed;

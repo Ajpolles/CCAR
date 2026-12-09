@@ -1,5 +1,6 @@
 import { apiFetch } from '../../services/api';
 import { formatTime12 } from '../../utils/timeFormat';
+import { formatStatusLabel } from '../../utils/statusLabel';
 import { useEffect, useMemo, useState, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
@@ -90,11 +91,11 @@ export default function Dashboard() {
     const visibleNotifications = notifications;
     const visibleDoctors = doctors;
 
-    const statusPill = (item) => (
-        <span className={`status-badge ${String(item.status).toLowerCase() === 'confirmed' ? 'badge-confirmed' : 'badge-pending'}`}>
-            {String(item.status || 'pending').replace(/_/g, ' ')}
-        </span>
-    );
+    const statusPill = (item) => {
+        const status = String(item.status || 'pending').toLowerCase();
+        const cls = status === 'confirmed' ? 'badge-confirmed' : status === 'checked_in' ? 'badge-checked_in' : status === 'completed' ? 'badge-completed' : 'badge-pending';
+        return <span className={`status-badge ${cls}`}>{formatStatusLabel(status)}</span>;
+    };
 
     return (
         <div className="dashboard-container dash-page">
@@ -135,7 +136,7 @@ export default function Dashboard() {
                             {(latestRecord.diagnosis || latestRecord.chief_complaint) && <><br />{latestRecord.diagnosis || latestRecord.chief_complaint}</>}
                         </p>
                     ) : <p className="dash-empty">No medical records yet.</p>}
-                    <button type="button" className="view-all" onClick={() => navigate('/student/records')}>Open My Health Records →</button>
+                    <button type="button" className="view-all dash-center-link" onClick={() => navigate('/student/records')}>Open My Health Records →</button>
                 </section>
 
                 <section className="dash-card" aria-label="Next appointment">
@@ -166,17 +167,13 @@ export default function Dashboard() {
                         <button type="button" className="view-all" onClick={() => navigate('/student/notifications')}>View All →</button>
                     </div>
                     {visibleNotifications.length === 0 ? <p className="dash-empty">No notifications yet.</p> : (
-                        <div className="dash-list">
-                            {visibleNotifications.slice(0, 3).map(item => (
-                                <div key={item.id} className="dash-list-item" style={{ cursor: 'default' }}>
-                                    <span className="dash-list-main">
-                                        <span className="dash-list-title">{item.title}</span>
-                                        <br /><span className="dash-list-sub">{item.message}</span>
-                                    </span>
-                                    {!item.is_read && <span className="status-badge badge-pending">New</span>}
-                                </div>
-                            ))}
-                        </div>
+                        <button type="button" className="dash-notif-alert" onClick={() => navigate('/student/notifications')} aria-label={`Open notification: ${visibleNotifications[0].title}`}>
+                            <span className="dash-list-main">
+                                <span className="dash-list-title">{visibleNotifications[0].title}</span>
+                                <br /><span className="dash-list-sub">{visibleNotifications[0].message}</span>
+                            </span>
+                            {!visibleNotifications[0].is_read && <span className="dash-new-badge">New</span>}
+                        </button>
                     )}
                     <p className="dash-empty" style={{ margin: 0 }}>{pending} pending request{pending === 1 ? '' : 's'} · {unreadCount} unread notification{unreadCount === 1 ? '' : 's'}</p>
                 </section>

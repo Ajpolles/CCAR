@@ -52,13 +52,11 @@ export default function AdminLayout() {
                     { label: 'Appointments', to: '/admin/appointments' },
                     { label: 'Patient Records', to: '/admin/records' },
                     { label: 'Waiting Queue', to: '/admin/waiting-queue' },
-                    { label: 'Reports', to: '/admin/reports' },
                     { label: 'Appointment Types', to: '/admin/appointment-types' },
                     { label: 'Clinic Availability', to: '/admin/clinic-availability' },
                     { label: 'Settings', to: '/admin/settings' }
                 ]}
                 unreadCount={unreadCount}
-                onMessages={() => navigate('/admin/notifications')}
                 onNotifications={() => navigate('/admin/notifications')}
                 userName={user?.name}
                 userSubtitle={user?.position || 'Staff'}

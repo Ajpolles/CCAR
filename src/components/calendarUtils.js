@@ -1,3 +1,15 @@
+// Progress stage (0..4) for the appointment stepper; -1 hides it for
+// terminal negative states (cancelled / rejected / did-not-show).
+export const appointmentStage = (status, attendanceStatus) => {
+    const value = String(status || '').toLowerCase();
+    if (['cancelled', 'rejected', 'no_show'].includes(value)) return -1;
+    if (value === 'completed') return 4;
+    if (value === 'in_consultation') return 3;
+    if (value === 'checked_in' || ['checked_in', 'late'].includes(String(attendanceStatus || '').toLowerCase())) return 2;
+    if (value === 'confirmed') return 1;
+    return 0;
+};
+
 export const getMonday = (date) => {
     const day = new Date(date);
     day.setHours(0, 0, 0, 0);
