@@ -1,4 +1,5 @@
 import { apiFetch } from '../../services/api';
+import { formatTime12 } from '../../utils/timeFormat';
 import { useState, useContext, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { canonicalSpecialty } from '../../components/specialtyUtils';
@@ -42,6 +43,13 @@ export default function BookAppointment() {
     const [professionLoadFailed, setProfessionLoadFailed] = useState(false);
     const [consentAcknowledged, setConsentAcknowledged] = useState(false);
     const [signatureName, setSignatureName] = useState('');
+
+    // A schedule matching a concrete calendar date: legacy rows match their
+    // exact date; recurring weekly templates match by weekday.
+    const isScheduleOnDate = (schedule, dateKey) => Boolean(schedule && dateKey && (schedule.is_recurring
+        ? Number(schedule.weekday) === new Date(`${dateKey}T00:00:00`).getDay()
+        : String(schedule.available_date || '').slice(0, 10) === dateKey));
+    const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
     const waitlistTypeId = searchParams.get('appointment_type_id');
     const waitlistDate = searchParams.get('date');
@@ -118,7 +126,7 @@ export default function BookAppointment() {
     // When a date is chosen first, offer only clinic schedules on that date
     // (existing availability data); with no date chosen, show all schedules.
     const schedulesForDate = (formData.date
-        ? schedules.filter(schedule => String(schedule.available_date).slice(0, 10) === formData.date)
+        ? schedules.filter(schedule => isScheduleOnDate(schedule, formData.date))
         : schedules).filter(schedule => !doctorFilter || String(schedule.user_id) === String(doctorFilter));
     const selectedDoctorSchedule = schedules.find(schedule => String(schedule.user_id) === String(doctorFilter));
     const selectedDoctorName = doctorFilter
@@ -165,7 +173,7 @@ export default function BookAppointment() {
                 const [endHour, endMinute] = end.split(':').map(Number);
                 const startMinutes = startHour * 60 + startMinute;
                 const endMinutes = endHour * 60 + endMinute;
-                return String(item.available_date).slice(0, 10) === waitlistDate && type
+                return isScheduleOnDate(item, waitlistDate) && type
                     && offered >= startMinutes && offered + minutes <= endMinutes;
             });
             if (!type || !schedule) {
@@ -188,9 +196,9 @@ export default function BookAppointment() {
             const date = searchParams.get('date');
             if (!scheduleId || !date) return;
             const schedule = schedules.find(item => String(item.id) === scheduleId);
-            if (!schedule) return;
+            if (!schedule || !isScheduleOnDate(schedule, date)) return;
             waitlistPrefillApplied.current = true;
-            setFormData(current => ({ ...current, schedule_id: String(schedule.id), date: String(schedule.available_date).slice(0, 10) }));
+            setFormData(current => ({ ...current, schedule_id: String(schedule.id), date }));
         });
         return () => { active = false; };
     }, [loadingSchedules, schedules, searchParams]);
@@ -249,7 +257,7 @@ export default function BookAppointment() {
         return () => { active = false; };
     }, [formData.time, loadingSlots, selectedAppointmentType, selectedSchedule, setSearchParams, slots, waitlistTime]);
 
-    const timeValue = value => String(value || '').slice(0, 5);
+    const timeValue = (value) => formatTime12(value); // display labels only; option values stay 24-hour
 
     const handleChange = (e) => {
         setReviewing(false);
@@ -263,7 +271,7 @@ export default function BookAppointment() {
         if (e.target.name === 'schedule_id') {
             const schedule = schedules.find(item => String(item.id) === e.target.value);
             setSlots([]);
-            setFormData({ ...formData, schedule_id: e.target.value, date: schedule ? String(schedule.available_date).slice(0, 10) : '', time: '' });
+            setFormData({ ...formData, schedule_id: e.target.value, date: schedule ? (isScheduleOnDate(schedule, formData.date) ? formData.date : String(schedule.available_date || '').slice(0, 10)) : '', time: '' });
             return;
         }
         if (e.target.name === 'date') {
@@ -274,7 +282,7 @@ export default function BookAppointment() {
             setSlots([]);
             setFormData(current => {
                 const schedule = schedules.find(item => String(item.id) === current.schedule_id);
-                const scheduleMatchesDate = schedule && String(schedule.available_date).slice(0, 10) === e.target.value;
+                const scheduleMatchesDate = isScheduleOnDate(schedule, e.target.value);
                 return { ...current, date: e.target.value, time: '', ...(scheduleMatchesDate ? {} : { schedule_id: '' }) };
             });
             return;
@@ -483,7 +491,7 @@ export default function BookAppointment() {
                         <select id="schedule_id" name="schedule_id" value={formData.schedule_id || ''} onChange={handleChange} required={!advanceRequested} disabled={loadingSchedules || schedulesForDate.length === 0}>
                             <option value="">{loadingSchedules ? 'Loading schedules…' : 'Choose a schedule'}</option>
                             {schedulesForDate.map(schedule => <option key={schedule.id} value={schedule.id}>
-                                {String(schedule.available_date).slice(0, 10)} · {schedule.admin_first_name} {schedule.admin_last_name} · {timeValue(schedule.start_time)}–{timeValue(schedule.end_time)}
+                                {schedule.is_recurring ? `${WEEKDAY_NAMES[Number(schedule.weekday)]}s (weekly)` : String(schedule.available_date).slice(0, 10)} · {schedule.admin_first_name} {schedule.admin_last_name} · {timeValue(schedule.start_time)}–{timeValue(schedule.end_time)}
                             </option>)}
                         </select>
                         {!loadingSchedules && schedules.length === 0 && <p role="status">There are no available schedules right now. Please check back after the clinic publishes schedules.</p>}
@@ -507,11 +515,11 @@ export default function BookAppointment() {
                             <p>Preferred date: {formData.date} (change it in the Date field above if needed). This reserves no slot; clinic staff will review your request.</p>
                             <div className="form-group">
                                 <label htmlFor="preferred_time">Preferred time (required)</label>
-                                <input type="time" id="preferred_time" name="preferred_time" value={advanceForm.preferred_time} onChange={event => setAdvanceForm(current => ({ ...current, preferred_time: event.target.value }))} required />
+                                <input type="time" lang="en-US" id="preferred_time" name="preferred_time" value={advanceForm.preferred_time} onChange={event => setAdvanceForm(current => ({ ...current, preferred_time: event.target.value }))} required />
                             </div>
                             <div className="form-group">
                                 <label htmlFor="preferred_end_time">Preferred end time (optional)</label>
-                                <input type="time" id="preferred_end_time" name="preferred_end_time" value={advanceForm.preferred_end_time} onChange={event => setAdvanceForm(current => ({ ...current, preferred_end_time: event.target.value }))} />
+                                <input type="time" lang="en-US" id="preferred_end_time" name="preferred_end_time" value={advanceForm.preferred_end_time} onChange={event => setAdvanceForm(current => ({ ...current, preferred_end_time: event.target.value }))} />
                             </div>
                             <div className="form-group">
                                 <label htmlFor="alternative_date">Alternative preferred date (optional)</label>
@@ -519,7 +527,7 @@ export default function BookAppointment() {
                             </div>
                             <div className="form-group">
                                 <label htmlFor="alternative_time">Alternative preferred time (optional)</label>
-                                <input type="time" id="alternative_time" name="alternative_time" value={advanceForm.alternative_time} onChange={event => setAdvanceForm(current => ({ ...current, alternative_time: event.target.value }))} />
+                                <input type="time" lang="en-US" id="alternative_time" name="alternative_time" value={advanceForm.alternative_time} onChange={event => setAdvanceForm(current => ({ ...current, alternative_time: event.target.value }))} />
                             </div>
                         </>}
                     </section>}

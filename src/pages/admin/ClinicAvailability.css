@@ -1,0 +1,120 @@
+/* Clinic Availability — Add Schedule / Available Schedules (screenshot design). */
+.ca-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.ca-title-row { display: flex; align-items: center; gap: 14px; }
+.ca-title-icon {
+    width: 52px; height: 52px; border-radius: 16px; flex: 0 0 52px;
+    background: #e8f1fe; color: #2f54d8;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.ca-title-row h1 { margin: 0; font-size: 1.55rem; font-weight: 700; color: #1c2138; }
+.ca-title-row p { margin: 2px 0 0; color: #6b7396; font-size: 0.92rem; }
+
+.ca-card {
+    background: #ffffff; border: 1px solid #e6e8f0; border-radius: 18px;
+    box-shadow: 0 2px 10px rgba(35, 41, 70, 0.05); padding: 18px 20px; display: grid; gap: 14px;
+}
+
+.ca-section-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 1.05rem; font-weight: 700; color: #232946; }
+.ca-section-title svg { color: #2f9df4; }
+
+.ca-add-form { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; }
+.ca-field { display: grid; gap: 6px; flex: 1 1 180px; min-width: 160px; }
+.ca-field label { font-size: 0.85rem; font-weight: 600; color: #39406b; }
+.ca-field input, .ca-field select {
+    border: 1px solid #e0e4f0; border-radius: 12px; background: #ffffff;
+    min-height: 46px; padding: 9px 14px; font-size: 0.92rem; width: 100%;
+}
+.ca-add-btn {
+    background: #2f9df4; color: #ffffff; border: none; border-radius: 12px;
+    padding: 0 26px; min-height: 46px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 8px;
+}
+.ca-add-btn:hover:not(:disabled) { background: #1f8fe8; }
+.ca-add-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.ca-cancel-btn {
+    background: #ffffff; color: #39406b; border: 1px solid #d8dee9; border-radius: 12px;
+    padding: 0 22px; min-height: 46px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    box-shadow: 0 1px 2px rgba(35, 41, 70, 0.05);
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.ca-cancel-btn svg { color: #c93a3a; }
+.ca-cancel-btn:hover:not(:disabled) { background: #fdf1f1; border-color: #f0b4b4; color: #b42323; }
+.ca-cancel-btn:active:not(:disabled) { background: #fdeaea; }
+.ca-cancel-btn:focus-visible { outline: 2px solid #2f9df4; outline-offset: 2px; }
+.ca-cancel-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.ca-filter-select {
+    border: 1px solid #e0e4f0; background: #ffffff; border-radius: 999px;
+    padding: 8px 14px; font-size: 0.85rem; font-weight: 600; color: #39406b; min-height: 38px;
+}
+
+.ca-table-wrap { overflow-x: auto; overflow-y: auto; max-height: 340px; overscroll-behavior: contain; }
+.ca-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; min-width: 640px; }
+.ca-table th {
+    text-align: left; background: #f0f6fe; color: #39406b; font-weight: 600; font-size: 0.82rem;
+    padding: 10px 12px; border-bottom: 1px solid #e6e8f0; white-space: nowrap;
+}
+.ca-table td { padding: 10px 12px; border-bottom: 1px solid #eef1f6; color: #39406b; vertical-align: middle; }
+.ca-table tbody tr:hover { background: #f7fbff; }
+.ca-date-cell { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: #232946; }
+.ca-date-cell svg { color: #2f9df4; }
+.ca-day-sub { font-size: 0.78rem; color: #8a93b8; margin-top: 2px; }
+
+.ca-status { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+.ca-status-available { background: #def3e4; color: #177245; }
+.ca-status-unavailable { background: #eef1f6; color: #8a93b8; }
+
+.ca-actions { display: inline-flex; gap: 6px; }
+.ca-icon-btn {
+    width: 34px; height: 34px; border-radius: 10px; cursor: pointer;
+    border: 1px solid #dbe7fd; background: #eef4fe; color: #2f54d8;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.ca-icon-btn:hover:not(:disabled) { background: #dbe7fd; }
+.ca-icon-btn-danger { border-color: #f5c2c2; background: #fdeaea; color: #c93a3a; }
+.ca-icon-btn-danger:hover:not(:disabled) { background: #fbdcdc; }
+.ca-icon-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.ca-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 0.85rem; color: #6b7396; }
+.ca-page-controls { display: inline-flex; gap: 6px; align-items: center; }
+.ca-page-btn {
+    min-width: 32px; height: 32px; border-radius: 10px; cursor: pointer;
+    border: 1px solid #e0e4f0; background: #ffffff; color: #39406b; font-weight: 600; padding: 0 8px;
+}
+.ca-page-btn:hover:not(:disabled) { background: #f0f6fe; }
+.ca-page-btn-active { background: #2f9df4; border-color: #2f9df4; color: #ffffff; }
+.ca-page-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.ca-modal-overlay {
+    position: fixed; inset: 0; z-index: 1200;
+    background: rgba(35, 41, 70, 0.48); backdrop-filter: blur(2px);
+    display: grid; place-items: center; padding: 18px;
+}
+.ca-modal {
+    width: min(520px, 100%); max-height: 88vh; overflow-y: auto; overscroll-behavior: contain;
+    background: #ffffff; border: 1px solid #e6e8f0; border-radius: 20px;
+    box-shadow: 0 22px 60px rgba(35, 41, 70, 0.25); padding: 22px; display: grid; gap: 14px;
+}
+.ca-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ca-modal-head h2 { margin: 0; font-size: 1.15rem; color: #232946; }
+.ca-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin: 0; }
+.ca-fields dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: #8a93b8; }
+.ca-fields dd { margin: 2px 0 0; font-weight: 600; color: #232946; overflow-wrap: anywhere; }
+
+.ca-modal-close {
+    width: 36px; height: 36px; border-radius: 50%; flex: 0 0 36px;
+    border: 1px solid #e6e8f0; background: #ffffff; color: #5a648c; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.ca-modal-close:hover { background: #f0f6fe; }
+.ca-modal-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+@media (max-width: 640px) {
+    .ca-add-form { flex-direction: column; align-items: stretch; }
+    .ca-add-btn { justify-content: center; width: 100%; }
+    .ca-cancel-btn { justify-content: center; width: 100%; }
+    .ca-modal-overlay { padding: 0; }
+    .ca-modal { width: 100%; height: 100dvh; max-height: 100dvh; border-radius: 0; }
+}

@@ -1,8 +1,9 @@
 import { apiFetch } from '../../services/api';
 import { useEffect, useState, useContext, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import {
-    FileText, Search, Eye, Users, Clock, FileCheck, X
+    Activity, CalendarDays, CheckCircle, Clock, Eye, FileText, HeartPulse, Search, Settings, Users, X
 } from 'lucide-react';
 import './PatientRecords.css';
 
@@ -15,15 +16,21 @@ const formatTime = (timeString) => {
     return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 };
 
+const initials = (name) => String(name || '?').split(/\s+/).map(part => part.charAt(0)).slice(0, 2).join('').toUpperCase();
+
 export default function PatientRecords() {
     const { user } = useContext(AuthContext);
     const token = user?.token;
+    const navigate = useNavigate();
 
     const [stats, setStats] = useState({ totalStudents: 0, withRecords: 0, newThisMonth: 0 });
     const [students, setStudents] = useState([]);
     const [filteredStudents, setFilteredStudents] = useState([]);
     const [activities, setActivities] = useState([]);
+    const [completedVisits, setCompletedVisits] = useState(0);
+    const [ongoingCount, setOngoingCount] = useState(0);
     const [loading, setLoading] = useState(true);
+    const [now, setNow] = useState(() => new Date());
 
     const [searchId, setSearchId] = useState('');
     const [courseFilter, setCourseFilter] = useState('All Courses');
@@ -41,24 +48,37 @@ export default function PatientRecords() {
 
     const itemsPerPage = 8;
 
+    useEffect(() => {
+        const timer = setInterval(() => setNow(new Date()), 60000);
+        return () => clearInterval(timer);
+    }, []);
+
     const fetchRecordsData = useCallback(async () => {
         if (!token) return;
         setLoading(true);
         try {
             const headers = { Authorization: `Bearer ${token}` };
-            const [statsRes, studentsRes, activityRes] = await Promise.all([
+            const [statsRes, studentsRes, activityRes, appointmentsRes] = await Promise.all([
                 apiFetch('/api/admin/patient-records/stats', { headers }),
                 apiFetch('/api/admin/patient-records/students', { headers }),
-                apiFetch('/api/admin/patient-records/activity', { headers })
+                apiFetch('/api/admin/patient-records/activity', { headers }),
+                apiFetch('/api/admin/appointments', { headers }).catch(() => null)
             ]);
 
             if (statsRes?.ok) setStats(await statsRes.json());
             if (studentsRes?.ok) {
                 const data = await studentsRes.json();
-                setStudents(data); 
+                setStudents(data);
                 setFilteredStudents(data);
             }
             if (activityRes?.ok) setActivities(await activityRes.json());
+            if (appointmentsRes?.ok) {
+                const rows = await appointmentsRes.json().catch(() => []);
+                if (Array.isArray(rows)) {
+                    setCompletedVisits(rows.filter(item => String(item.status || '').toLowerCase() === 'completed').length);
+                    setOngoingCount(rows.filter(item => String(item.status || '').toLowerCase() === 'in_consultation').length);
+                }
+            }
         } catch (error) {
             console.error('Failed to fetch data:', error);
         } finally {
@@ -74,25 +94,29 @@ export default function PatientRecords() {
 
     const handleSearch = () => {
         let filtered = [...students];
-        if (searchId.trim()) filtered = filtered.filter(s => String(s.student_number ?? '').toLowerCase().includes(searchId.trim().toLowerCase()));
+        const q = searchId.trim().toLowerCase();
+        if (q) filtered = filtered.filter(s =>
+            String(s.student_number ?? '').toLowerCase().includes(q)
+            || String(s.full_name ?? '').toLowerCase().includes(q)
+            || String(s.contact_number ?? '').toLowerCase().includes(q));
         if (courseFilter !== 'All Courses') filtered = filtered.filter(s => s.course === courseFilter);
         if (yearFilter !== 'All Year Levels') filtered = filtered.filter(s => s.year_level === yearFilter);
-        setFilteredStudents(filtered); 
+        setFilteredStudents(filtered);
         setCurrentPage(1);
     };
 
-    const handleClear = () => { 
-        setSearchId(''); 
-        setCourseFilter('All Courses'); 
-        setYearFilter('All Year Levels'); 
-        setFilteredStudents(students); 
-        setCurrentPage(1); 
+    const handleClear = () => {
+        setSearchId('');
+        setCourseFilter('All Courses');
+        setYearFilter('All Year Levels');
+        setFilteredStudents(students);
+        setCurrentPage(1);
     };
 
     // Opens Read-Only History Modal
     const handleViewDetails = async (student) => {
-        setSelectedStudent(student); 
-        setIsHistoryModalOpen(true); 
+        setSelectedStudent(student);
+        setIsHistoryModalOpen(true);
         setHistoryLoading(true);
         try {
             const headers = { Authorization: `Bearer ${user?.token}` };
@@ -103,14 +127,21 @@ export default function PatientRecords() {
             setStudentHistory(res.ok ? await res.json() : []);
             setPatientDocuments(docsRes.ok ? await docsRes.json() : []);
             setDocumentsError(docsRes.ok ? '' : (await docsRes.json()).error || 'Patient documents are unavailable.');
-        } catch { 
-            setStudentHistory([]); 
+        } catch {
+            setStudentHistory([]);
             setPatientDocuments([]);
             setDocumentsError('Patient documents are unavailable.');
-        } finally { 
-            setHistoryLoading(false); 
+        } finally {
+            setHistoryLoading(false);
         }
     };
+
+    useEffect(() => {
+        if (!isHistoryModalOpen) return;
+        const onKey = (event) => { if (event.key === 'Escape') setIsHistoryModalOpen(false); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [isHistoryModalOpen]);
 
     const uploadPatientDocument = async event => {
         const file = event.target.files?.[0];
@@ -158,142 +189,169 @@ export default function PatientRecords() {
 
     const totalPages = Math.ceil(filteredStudents.length / itemsPerPage);
     const paginatedStudents = filteredStudents.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+    const rangeStart = filteredStudents.length ? (currentPage - 1) * itemsPerPage + 1 : 0;
+    const rangeEnd = Math.min(currentPage * itemsPerPage, filteredStudents.length);
+
+    const activityIcon = (activity) => {
+        const text = String(activity.action_type || activity.action || '').toLowerCase();
+        if (text.includes('complet') || text.includes('final')) return <span className="pr-activity-icon pr-activity-icon-green"><CheckCircle size={16} /></span>;
+        if (text.includes('cancel') || text.includes('reject')) return <span className="pr-activity-icon pr-activity-icon-red"><Activity size={16} /></span>;
+        return <span className="pr-activity-icon"><FileText size={16} /></span>;
+    };
+
+    const statCards = [
+        { label: 'Total Patients', value: stats.totalStudents, sub: `${stats.newThisMonth || 0} new this month`, icon: <Users size={24} />, bg: '#e8f1fe', color: '#2f54d8' },
+        { label: 'With Medical Records', value: stats.withRecords, sub: 'Patients with records on file', icon: <FileText size={24} />, bg: '#def3e4', color: '#1e9e57' },
+        { label: 'Completed Visits', value: completedVisits, sub: 'Completed appointments', icon: <CheckCircle size={24} />, bg: '#def3e4', color: '#1e9e57' },
+        { label: 'Ongoing Treatment', value: ongoingCount, sub: 'Currently in consultation', icon: <HeartPulse size={24} />, bg: '#fdeeda', color: '#b45309' }
+    ];
 
     return (
-        <div className="patient-records-container" style={{ padding: '24px' }}>
-            <div className="page-heading">
-                <div className="title-icon-wrapper bg-blue-light"><FileText size={28} className="text-blue" /></div>
-                <div className="title-text">
-                    <h2>Patient Records</h2>
-                    <p>View student information and read-only medical history.</p>
+        <div className="patient-records-container">
+            <div className="pr-header">
+                <div className="pr-title-row">
+                    <div className="pr-title-icon"><FileText size={26} /></div>
+                    <div>
+                        <h1>Patient Records</h1>
+                        <p>View and manage patient information and medical history.</p>
+                    </div>
                 </div>
+                <span className="pr-date-badge">
+                    <CalendarDays size={16} />
+                    {now.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} · {now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                </span>
             </div>
 
-            <div className="records-stats-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
-                <div className="stat-card-modern">
-                    <div className="stat-icon-wrapper bg-blue-light"><Users size={20} className="text-blue" /></div>
-                    <div className="stat-title">Total Registered Students</div>
-                    <div className="stat-value">{loading ? '...' : stats.totalStudents}</div>
-                    <div className="stat-trend trend-green">Registered students</div>
-                </div>
-                <div className="stat-card-modern">
-                    <div className="stat-icon-wrapper bg-green-light"><FileCheck size={20} className="text-green" /></div>
-                    <div className="stat-title">With Medical Records</div>
-                    <div className="stat-value">{loading ? '...' : stats.withRecords}</div>
-                    <div className="stat-trend trend-green">Medical records tracked</div>
-                </div>
-                <div className="stat-card-modern">
-                    <div className="stat-icon-wrapper bg-orange-light"><Clock size={20} className="text-orange" /></div>
-                    <div className="stat-title">New This Month</div>
-                    <div className="stat-value">{loading ? '...' : stats.newThisMonth}</div>
-                    <div className="stat-trend trend-green">New records this month</div>
-                </div>
+            <div className="pr-stats">
+                {statCards.map(card => (
+                    <div key={card.label} className="pr-stat-card">
+                        <span className="pr-stat-icon" style={{ background: card.bg, color: card.color }}>{card.icon}</span>
+                        <span>
+                            <span className="pr-stat-value">{loading ? '…' : card.value}</span>
+                            <div className="pr-stat-label">{card.label}</div>
+                            <div className="pr-stat-sub">{card.sub}</div>
+                        </span>
+                    </div>
+                ))}
             </div>
 
-            <div className="records-grid-layout">
-                <div className="left-column">
-                    <div className="card-panel table-card">
-                        <div className="panel-header border-none padding-bottom-small">
-                            <div className="panel-title"><Users size={20} className="text-blue" /><h3>Registered Students</h3></div>
-                        </div>
+            <section className="pr-table-card" aria-label="Patient records">
+                <div className="pr-toolbar">
+                    <label className="pr-search">
+                        <Search size={16} />
+                        <input type="text" aria-label="Search by name, ID, or contact" placeholder="Search by name, ID, or contact…" value={searchId} onChange={e => setSearchId(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSearch()} />
+                    </label>
+                    <select className="pr-filter-select" aria-label="Filter by course" value={courseFilter} onChange={e => setCourseFilter(e.target.value)}>
+                        <option value="All Courses">All Courses</option><option value="BSCS">BSCS</option><option value="BSIT">BSIT</option><option value="BSN">BSN</option><option value="BSCE">BSCE</option><option value="BSBA">BSBA</option><option value="ACT-AD">ACT-AD</option>
+                    </select>
+                    <select className="pr-filter-select" aria-label="Filter by year level" value={yearFilter} onChange={e => setYearFilter(e.target.value)}>
+                        <option value="All Year Levels">All Year Levels</option><option value="1st Year">1st Year</option><option value="2nd Year">2nd Year</option><option value="3rd Year">3rd Year</option><option value="4th Year">4th Year</option>
+                    </select>
+                    <button type="button" className="pr-btn-primary" onClick={handleSearch}>Search</button>
+                    <button type="button" className="pr-btn-secondary" onClick={handleClear}>Clear</button>
+                </div>
 
-                        <div className="records-toolbar">
-                            <div className="search-input-wrapper">
-                                <Search size={18} className="text-gray-400" />
-                                <input type="text" placeholder="Search student number…" value={searchId} onChange={e => setSearchId(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSearch()} />
-                            </div>
-                            <select className="filter-select" value={courseFilter} onChange={e => setCourseFilter(e.target.value)}>
-                                <option value="All Courses">All Courses</option><option value="BSCS">BSCS</option><option value="BSIT">BSIT</option><option value="BSN">BSN</option><option value="BSCE">BSCE</option><option value="BSBA">BSBA</option><option value="ACT-AD">ACT-AD</option>
-                            </select>
-                            <select className="filter-select" value={yearFilter} onChange={e => setYearFilter(e.target.value)}>
-                                <option value="All Year Levels">All Year Levels</option><option value="1st Year">1st Year</option><option value="2nd Year">2nd Year</option><option value="3rd Year">3rd Year</option><option value="4th Year">4th Year</option>
-                            </select>
-                            <button type="button" className="btn-primary" onClick={handleSearch}>Search</button>
-                            <button type="button" className="btn-secondary" onClick={handleClear}>Clear</button>
-                        </div>
-
-                        <div className="table-responsive">
-                            <table className="clean-table">
-                                <thead>
-                                    <tr>
-                                        <th>Student Number</th>
-                                        <th>Full Name</th>
-                                        <th>Course/Yr</th>
-                                        <th>Total Records</th>
-                                        <th>Last Visit</th>
-                                        <th>Actions</th>
+                <div className="pr-table-wrap">
+                    <table className="pr-table">
+                        <thead>
+                            <tr>
+                                <th>Patient ID</th>
+                                <th>Name</th>
+                                <th>Course / Year</th>
+                                <th>Contact Information</th>
+                                <th>Last Visit</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {loading ? (<tr><td colSpan="7" className="pr-empty">Loading students…</td></tr>) : paginatedStudents.length > 0 ? (
+                                paginatedStudents.map(student => (
+                                    <tr key={student.id}>
+                                        <td><strong>{student.student_number || '—'}</strong></td>
+                                        <td>
+                                            <span className="pr-patient-cell">
+                                                <span className="pr-avatar">{initials(student.full_name)}</span>
+                                                {student.full_name || '—'}
+                                            </span>
+                                        </td>
+                                        <td>{student.course || '—'} - {student.year_level || '—'}</td>
+                                        <td>{student.contact_number || '—'}</td>
+                                        <td>{student.last_visit ? new Date(student.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'No visits'}</td>
+                                        <td>
+                                            {Number(student.record_count) > 0
+                                                ? <span className="pr-status pr-status-active">● With Records ({student.record_count})</span>
+                                                : <span className="pr-status pr-status-none">No Records</span>}
+                                        </td>
+                                        <td>
+                                            <button type="button" className="pr-icon-btn" aria-label={`View history for ${student.full_name || 'student'}`} title="View History" onClick={() => handleViewDetails(student)}><Eye size={16} /></button>
+                                        </td>
                                     </tr>
-                                </thead>
-                                <tbody>
-                                    {loading ? (<tr><td colSpan="6" className="empty-text">Loading students…</td></tr>) : paginatedStudents.length > 0 ? (
-                                        paginatedStudents.map(student => (
-                                            <tr key={student.id}>
-                                                <td><strong>{student.student_number || '—'}</strong></td>
-                                                <td>{student.full_name || '—'}</td>
-                                                <td>{student.course} - {student.year_level}</td>
-                                                <td>{student.record_count || 0}</td>
-                                                <td>{student.last_visit ? new Date(student.last_visit).toLocaleDateString() : 'No visits'}</td>
-                                                <td>
-                                                    <button type="button" className="action-view-btn" onClick={() => handleViewDetails(student)}><Eye size={14} /> View History</button>
-                                                </td>
-                                            </tr>
-                                        ))
-                                    ) : (<tr><td colSpan="6" className="empty-text">No students found.</td></tr>)}
-                                </tbody>
-                            </table>
-                        </div>
-                        <div className="pagination-container">
-                            <div className="pagination-info">Showing page {currentPage} of {totalPages || 1}</div>
-                            <div className="pagination-controls">
-                                <button type="button" disabled={currentPage <= 1} onClick={() => setCurrentPage(p => Math.max(p - 1, 1))}>&lt;</button>
-                                <button type="button" disabled={totalPages === 0 || currentPage >= totalPages} onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))}>&gt;</button>
-                            </div>
-                        </div>
+                                ))
+                            ) : (<tr><td colSpan="7" className="pr-empty">No students found.</td></tr>)}
+                        </tbody>
+                    </table>
+                </div>
+                <div className="pr-pagination">
+                    <span>Showing {rangeStart}–{rangeEnd} of {filteredStudents.length} patients</span>
+                    <div className="pr-page-controls">
+                        <button type="button" className="pr-page-btn" aria-label="Previous page" disabled={currentPage <= 1} onClick={() => setCurrentPage(p => Math.max(p - 1, 1))}>&lt;</button>
+                        {Array.from({ length: totalPages }, (_, i) => i + 1).slice(0, 7).map(page => (
+                            <button type="button" key={page} className={`pr-page-btn${page === currentPage ? ' pr-page-btn-active' : ''}`} onClick={() => setCurrentPage(page)}>{page}</button>
+                        ))}
+                        {totalPages > 7 && <span>…</span>}
+                        <button type="button" className="pr-page-btn" aria-label="Next page" disabled={totalPages === 0 || currentPage >= totalPages} onClick={() => setCurrentPage(p => Math.min(p + 1, totalPages))}>&gt;</button>
                     </div>
                 </div>
+            </section>
 
-                <div className="right-column">
-                    <div className="card-panel">
-                        <div className="panel-header"><div className="panel-title"><Clock size={18} className="text-blue" /><h3>Recent Activity</h3></div></div>
-                        <div className="panel-body">
-                            <div className="activity-timeline">
-                                {activities.length > 0 ? (
-                                    activities.map(activity => (
-                                        <div key={activity.id} className="timeline-item">
-                                            <div className="timeline-dot bg-green" />
-                                            <div className="timeline-content">
-                                                <p className="timeline-title">{activity.action_type || activity.action || 'System Event'}</p>
-                                                <span className="timeline-time">{activity.created_at ? new Date(activity.created_at).toLocaleString() : '—'}</span>
-                                            </div>
-                                        </div>
-                                    ))
-                                ) : (<p className="empty-text py-4">No recent activity.</p>)}
-                            </div>
-                        </div>
+            <div className="pr-bottom-grid">
+                <section className="pr-panel" aria-label="Recent activity">
+                    <div className="pr-panel-head">
+                        <h2><Clock size={18} /> Recent Activity</h2>
                     </div>
-                </div>
+                    <div className="pr-activity">
+                        {activities.length > 0 ? activities.slice(0, 6).map(activity => (
+                            <div key={activity.id} className="pr-activity-row">
+                                {activityIcon(activity)}
+                                <span>
+                                    <strong style={{ textTransform: 'capitalize' }}>{String(activity.action_type || activity.action || 'System Event').replace(/_/g, ' ')}</strong>
+                                </span>
+                                <span className="pr-activity-time">{activity.created_at ? `${formatTime(String(activity.created_at).slice(11, 19))}` : '—'}</span>
+                            </div>
+                        )) : (<p className="pr-empty">No recent activity.</p>)}
+                    </div>
+                </section>
+
+                <section className="pr-panel" aria-label="Quick actions">
+                    <div className="pr-panel-head"><h2>Quick Actions</h2></div>
+                    <div className="pr-quick-grid">
+                        <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/appointments')}><CalendarDays size={24} /><span>Appointments</span></button>
+                        <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/records')}><Users size={24} /><span>Patient Records</span></button>
+                        <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/reports')}><Activity size={24} /><span>View Reports</span></button>
+                        <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/clinic-availability')}><Settings size={24} /><span>Clinic Settings</span></button>
+                    </div>
+                </section>
             </div>
 
             {/* --- Read-Only Student Medical History Modal --- */}
             {isHistoryModalOpen && (
-                <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: '16px' }}>
-                    <div className="modal-content card-panel" style={{ width: '90%', maxWidth: '850px', maxHeight: '90vh', overflowY: 'auto', backgroundColor: '#fff', padding: '24px', borderRadius: '8px' }}>
-                        <div className="panel-header border-none padding-bottom-small" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                            <div className="panel-title"><FileText size={20} className="text-blue" /><h3 style={{ margin: 0 }}>Student Medical History</h3></div>
-                            <button type="button" onClick={() => setIsHistoryModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}><X size={24} className="text-gray-400 hover:text-gray-600" /></button>
-                        </div>
-                        
-                        <div className="panel-subtitle" style={{ marginBottom: '20px', padding: '14px', backgroundColor: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', fontSize: '0.9em' }}>
-                                <div><strong>Name:</strong> {selectedStudent?.full_name || '—'}</div>
-                                <div><strong>Student Number:</strong> {selectedStudent?.student_number || '—'}</div>
-                                <div><strong>Course / Year:</strong> {selectedStudent?.course} - {selectedStudent?.year_level}</div>
-                                <div><strong>Total Recorded Visits:</strong> {studentHistory.length}</div>
-                            </div>
+                <div className="pr-modal-overlay" onClick={event => { if (event.target === event.currentTarget) setIsHistoryModalOpen(false); }}>
+                    <div className="pr-modal-content" role="dialog" aria-modal="true" aria-labelledby="patient-history-title">
+                        <div className="pr-modal-head">
+                            <h2 id="patient-history-title"><FileText size={20} style={{ verticalAlign: -4, marginRight: 8 }} />Student Medical History</h2>
+                            <button type="button" className="pr-modal-close" aria-label="Close medical history" onClick={() => setIsHistoryModalOpen(false)}><X size={18} /></button>
                         </div>
 
-                        <div className="table-responsive">
-                            <table className="clean-table">
+                        <div className="pr-subtitle-grid">
+                            <div><strong>Name:</strong> {selectedStudent?.full_name || '—'}</div>
+                            <div><strong>Student Number:</strong> {selectedStudent?.student_number || '—'}</div>
+                            <div><strong>Course / Year:</strong> {selectedStudent?.course} - {selectedStudent?.year_level}</div>
+                            <div><strong>Total Recorded Visits:</strong> {studentHistory.length}</div>
+                        </div>
+
+                        <div className="pr-table-wrap">
+                            <table className="pr-table" style={{ minWidth: 560 }}>
                                 <thead>
                                     <tr>
                                         <th>Visit Date &amp; Time</th>
@@ -303,23 +361,23 @@ export default function PatientRecords() {
                                 </thead>
                                 <tbody>
                                     {historyLoading ? (
-                                        <tr><td colSpan="3" className="empty-text">Loading medical history…</td></tr>
+                                        <tr><td colSpan="3" className="pr-empty">Loading medical history…</td></tr>
                                     ) : studentHistory.length > 0 ? (
                                         studentHistory.map(appt => (
                                             <tr key={appt.id}>
                                                 <td>
                                                     <div style={{ fontWeight: '600' }}>{appt.appointment_date ? new Date(appt.appointment_date).toLocaleDateString() : '—'}</div>
-                                                    <div style={{ fontSize: '0.85em', color: '#6b7280' }}>{formatTime(appt.appointment_time)}</div>
+                                                    <div style={{ fontSize: '0.85em', color: '#8a93b8' }}>{formatTime(appt.appointment_time)}</div>
                                                 </td>
                                                 <td>
                                                     <div style={{ marginBottom: '6px' }}><strong>Reason:</strong> {appt.reason || '—'}</div>
                                                     {(appt.diagnosis_notes || appt.consultation_notes) ? (
-                                                        <div style={{ fontSize: '0.9em', color: '#374151', backgroundColor: '#f3f4f6', padding: '8px', borderRadius: '4px', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                                        <div className="pr-history-note">
                                                             {appt.diagnosis_notes && <div><strong>Diagnosis / Findings:</strong> {appt.diagnosis_notes}</div>}
                                                             {appt.consultation_notes && <div><strong>Consultation Notes:</strong> {appt.consultation_notes}</div>}
                                                         </div>
                                                     ) : (
-                                                        <div style={{ fontSize: '0.85em', fontStyle: 'italic', color: '#9ca3af' }}>No consultation records documented yet.</div>
+                                                        <div style={{ fontSize: '0.85em', fontStyle: 'italic', color: '#8a93b8' }}>No consultation records documented yet.</div>
                                                     )}
                                                 </td>
                                                 <td>
@@ -330,18 +388,18 @@ export default function PatientRecords() {
                                             </tr>
                                         ))
                                     ) : (
-                                        <tr><td colSpan="3" className="empty-text">No medical history found for this student.</td></tr>
+                                        <tr><td colSpan="3" className="pr-empty">No medical history found for this student.</td></tr>
                                     )}
                                 </tbody>
                             </table>
                         </div>
-                        <section aria-label="Patient documents" style={{ marginTop: 20, borderTop: '1px solid #e2e8f0', paddingTop: 16 }}>
+                        <section className="pr-docs" aria-label="Patient documents">
                             <h4>Patient documents</h4>
                             <p>PDF and image documents up to 5 MB are stored with this patient record. Downloads and reads are audited.</p>
                             {documentsError && <p role="alert" style={{ color: '#b91c1c' }}>{documentsError}</p>}
                             <label>Upload document<input type="file" accept="application/pdf,image/png,image/jpeg,image/webp" onChange={uploadPatientDocument} disabled={uploadingDocument} /></label>
                             {uploadingDocument && <p role="status">Uploading document…</p>}
-                            {patientDocuments.length ? <ul>{patientDocuments.map(document => <li key={document.id} style={{ margin: '8px 0' }}>
+                            {patientDocuments.length ? <ul>{patientDocuments.map(document => <li key={document.id}>
                                 <button type="button" onClick={() => downloadPatientDocument(document)}>{document.file_name}</button>
                                 <span> · {Math.ceil(document.size_bytes / 1024)} KB · {new Date(document.uploaded_at).toLocaleDateString()}</span>
                                 <button type="button" onClick={() => { if (window.confirm(`Delete ${document.file_name}?`)) deletePatientDocument(document); }} style={{ marginLeft: 8 }}>Delete</button>

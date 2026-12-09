@@ -198,13 +198,13 @@
     font-size: 0.74rem;
     line-height: 1.3;
     cursor: pointer;
-    overflow: hidden;
+    overflow: visible;
     z-index: 1;
 }
 
 .cc-event:hover { filter: brightness(0.97); z-index: 3; }
-.cc-event-title { font-weight: 700; font-size: 0.78rem; }
-.cc-event-sub { color: #55628f; font-size: 0.68rem; }
+.cc-event-title { font-weight: 700; font-size: 0.78rem; overflow-wrap: anywhere; white-space: normal; }
+.cc-event-sub { color: #55628f; font-size: 0.68rem; overflow-wrap: anywhere; white-space: normal; }
 
 .cc-event--available { background: #def3e4; border-left-color: #3aa564; color: #1e4d31; }
 .cc-event--available .cc-event-sub { color: #3d7a56; }

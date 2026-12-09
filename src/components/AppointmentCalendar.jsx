@@ -68,8 +68,17 @@ export default function AppointmentCalendar({ title, weekStart, onPrevWeek, onNe
                                             {hours.map(hour => <div key={hour} className="cc-hourline" style={{ top: (hour - hourStart) * HOUR_PX }} />)}
                                             {laidOut.map(event => {
                                                 const top = Math.max(0, (event.startMinutes - hourStart * 60) / 60 * HOUR_PX);
-                                                const height = Math.max(28, (event.durationMinutes || 30) / 60 * HOUR_PX - 4);
                                                 const widthPct = 100 / Math.max(1, event.columnCount);
+                                                const durationHeight = Math.max(28, (event.durationMinutes || 30) / 60 * HOUR_PX - 4);
+                                                // Grow the card when its text needs more room than the
+                                                // time slot provides, so titles/times are never clipped.
+                                                const charsPerLine = Math.max(8, Math.floor(((108 / Math.max(1, event.columnCount)) - 18) / 6.5));
+                                                const linesFor = (text) => Math.max(1, Math.ceil(String(text || '').length / charsPerLine));
+                                                const contentHeight = 12
+                                                    + linesFor(event.title) * 17
+                                                    + (event.timeLabel ? linesFor(event.timeLabel) * 15 : 0)
+                                                    + (event.subtitle ? linesFor(event.subtitle) * 15 : 0);
+                                                const height = Math.max(durationHeight, contentHeight, 42);
                                                 return (
                                                     <button
                                                         type="button"

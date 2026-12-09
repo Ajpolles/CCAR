@@ -3,7 +3,7 @@
 
 .dash-hero { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
 .dash-greeting { flex: 1 1 320px; min-width: 260px; }
-.dash-greeting h1 { margin: 6px 0 6px; font-size: 1.7rem; color: #1c2138; }
+.dash-greeting h1 { margin: 6px 0 6px; font-size: 1.7rem; font-weight: 700; letter-spacing: -0.01em; color: #1c2138; }
 .dash-greeting p { margin: 0 0 14px; color: #6b7396; max-width: 420px; }
 
 .dash-specialties { display: flex; gap: 12px; flex-wrap: wrap; }
@@ -43,7 +43,11 @@
     align-content: start;
 }
 .dash-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.dash-card-head h3 { margin: 0; font-size: 1.02rem; }
+.dash-card-head h3 { margin: 0; font-size: 1.02rem; font-weight: 600; color: #232946; }
+
+/* Dashboard actions use the navigation's blue pill accent. */
+.dash-page .submit-btn { background: #2f9df4; border-radius: 999px; }
+.dash-page .submit-btn:hover { background: #1f8fe8; }
 .dash-viewall { border: none; background: transparent; color: #2f9df4; font-weight: 600; cursor: pointer; font-size: 0.85rem; }
 
 .dash-mini-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: center; }

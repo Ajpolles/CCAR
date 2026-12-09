@@ -1,0 +1,118 @@
+/* Staff design standardization layer.
+   Scoped to the staff content area so shared Student styles are untouched.
+   Aligns buttons, cards, inputs, tables, and modals with the finalized
+   student design tokens (nav blue #2f9df4, ink #232946, muted #8a93b8,
+   borders #e6e8f0/#e0e4f0, white surfaces, 18px card radius). */
+
+.topnav-page .submit-btn {
+    background: #2f9df4;
+    border-radius: 999px;
+}
+
+.topnav-page .submit-btn:hover { background: #1f8fe8; }
+
+.topnav-page .action-view-btn {
+    background: #ffffff;
+    border: 1px solid #e0e4f0;
+    border-radius: 999px;
+    color: #39406b;
+    font-weight: 600;
+}
+
+.topnav-page .action-view-btn:hover { background: #f0f6fe; }
+
+.topnav-page .section-card,
+.topnav-page .form-card {
+    border-color: #e6e8f0;
+    border-radius: 18px;
+    box-shadow: 0 2px 10px rgba(35, 41, 70, 0.05);
+}
+
+.topnav-page .section-card h2,
+.topnav-page .section-card h3,
+.topnav-page .form-card h2,
+.topnav-page .form-card h3 {
+    color: #232946;
+    font-weight: 600;
+}
+
+.topnav-page .section-card input:not([type="checkbox"]),
+.topnav-page .section-card select,
+.topnav-page .section-card textarea,
+.topnav-page .form-group input,
+.topnav-page .form-group select,
+.topnav-page .form-group textarea {
+    border-color: #e0e4f0;
+    border-radius: 12px;
+}
+
+.topnav-page .section-card input:focus,
+.topnav-page .section-card select:focus,
+.topnav-page .section-card textarea:focus,
+.topnav-page .form-group input:focus,
+.topnav-page .form-group select:focus,
+.topnav-page .form-group textarea:focus {
+    border-color: #2f9df4;
+    box-shadow: 0 0 0 3px rgba(47, 157, 244, 0.15);
+}
+
+.topnav-page .clean-table th {
+    background: #f4f6fa;
+    color: #8a93b8;
+    border-bottom-color: #e6e8f0;
+}
+
+.topnav-page .clean-table td { border-bottom-color: #eef1f6; }
+
+.topnav-page .modal-overlay { backdrop-filter: blur(2px); }
+
+/* Clinic Availability page: compact header rhythm matching the dashboards. */
+.topnav-page .clinic-availability-page .dashboard-header { margin-bottom: 14px; }
+.topnav-page .clinic-availability-page .section-card + .section-card { margin-top: 14px; }
+
+/* One-screen staff shell: fixed viewport height, contained scrolling.
+   The main area scrolls internally only when a page's content genuinely
+   exceeds the viewport; tables/lists scroll inside their own cards. */
+.staff-shell {
+    height: 100dvh;
+    overflow: hidden;
+}
+
+.staff-shell .topnav-main {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.staff-shell .topnav-page {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 18px 18px;
+}
+
+.staff-shell .page-content .dashboard-header { margin-bottom: 12px; }
+.staff-shell .page-content .dashboard-header h1 { font-size: 1.45rem; }
+.staff-shell .page-content .section-card + .section-card { margin-top: 10px; }
+.staff-shell .page-content .section-card { padding: 16px; }
+.staff-shell .page-content .clean-table td { padding: 8px 10px; }
+.staff-shell .page-content .clean-table th { padding: 8px 10px; }
+.staff-shell .page-content .table-responsive { max-height: 54vh; overflow-y: auto; }
+.staff-shell .dash-page { gap: 12px; }
+.staff-shell .dash-grid { gap: 14px; }
+.staff-shell .dash-list { max-height: 320px; overflow-y: auto; }
+
+.topnav-page .modal-content {
+    border-radius: 20px;
+    border: 1px solid #e6e8f0;
+    box-shadow: 0 22px 60px rgba(35, 41, 70, 0.25);
+}
+
+/* Display preference (Settings > Compact spacing): tighter staff shell rhythm. */
+.staff-shell.staff-compact .topnav-page { padding: 8px 12px 12px; }
+.staff-shell.staff-compact .page-content .section-card { padding: 12px; }
+.staff-shell.staff-compact .page-content .dashboard-header { margin-bottom: 8px; }
+.staff-shell.staff-compact .page-content .section-card + .section-card { margin-top: 8px; }
+.staff-shell.staff-compact .dash-page { gap: 8px; }
+.staff-shell.staff-compact .dash-grid { gap: 10px; }

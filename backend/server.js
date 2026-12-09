@@ -1099,7 +1099,7 @@ const validateProposalSlot = async (client, appointmentId, userId, scheduleId, d
     const scheduleResult = await client.query(
         `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time
          FROM staff_schedules ss JOIN users staff ON staff.user_id=ss.user_id
-         WHERE ss.id=$1 AND ss.is_available=TRUE AND ss.available_date=$2::date AND ss.available_date>=CURRENT_DATE
+         WHERE ss.id=$1 AND ss.is_available=TRUE AND $2::date>=CURRENT_DATE AND (ss.available_date=$2::date OR (ss.is_recurring=TRUE AND ss.weekday=EXTRACT(DOW FROM $2::date)::int))
            AND staff.role='admin' AND staff.is_active=TRUE FOR UPDATE OF ss`, [scheduleId, date]
     );
     const schedule = scheduleResult.rows[0];
@@ -1307,8 +1307,8 @@ app.post('/api/appointments/:id/reschedule-requests', authenticateToken, authori
         }
         const schedule = await client.query(
             `SELECT ss.id, ss.user_id FROM staff_schedules ss JOIN users staff ON staff.user_id=ss.user_id
-             WHERE ss.id=$1 AND ss.is_available=TRUE AND ss.available_date=$2::date
-               AND ss.available_date >= CURRENT_DATE AND $3::time >= ss.start_time AND $3::time < ss.end_time
+             WHERE ss.id=$1 AND ss.is_available=TRUE AND $2::date>=CURRENT_DATE AND (ss.available_date=$2::date OR (ss.is_recurring=TRUE AND ss.weekday=EXTRACT(DOW FROM $2::date)::int))
+               AND $3::time >= ss.start_time AND $3::time < ss.end_time
                AND staff.role='admin' AND staff.is_active=TRUE FOR UPDATE OF ss`,
             [Number(schedule_id), appointment_date, appointment_time]
         );
@@ -1449,8 +1449,8 @@ app.post(
                         staff.first_name, staff.last_name, staff.position AS staff_position
                  FROM staff_schedules ss
                  JOIN users staff ON staff.user_id = ss.user_id
-                 WHERE ss.id = $1 AND ss.is_available = TRUE
-                   AND ss.available_date = $2::date AND ss.available_date >= CURRENT_DATE
+                 WHERE ss.id = $1 AND ss.is_available = TRUE AND $2::date >= CURRENT_DATE
+                   AND (ss.available_date = $2::date OR (ss.is_recurring = TRUE AND ss.weekday = EXTRACT(DOW FROM $2::date)::int))
                    AND $3::time >= ss.start_time AND $3::time < ss.end_time
                    AND staff.role = 'admin' AND staff.is_active = TRUE
                  FOR UPDATE OF ss`,
@@ -1982,6 +1982,124 @@ app.get('/api/admin/appointments', authenticateToken, authorizeRole(['admin', 's
     }
 });
 
+// STAFF CALENDAR: the full student directory (one row per student account,
+// including students with no appointments and students whose appointments
+// are unassigned or assigned elsewhere), with per-caller assignment counts
+// computed server-side from the authenticated staff account.
+app.get('/api/admin/my-students', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            `SELECT s.user_id AS id, s.first_name, s.last_name, s.student_number, s.course, s.year_level, s.section,
+                    concat_ws(' ', s.first_name, s.last_name) AS name,
+                    MIN(a.appointment_date) FILTER (WHERE a.appointment_date >= CURRENT_DATE) AS next_date,
+                    COUNT(a.id)::int AS appointment_count,
+                    COUNT(a.id) FILTER (WHERE ss.user_id = $1)::int AS assigned_to_me_count,
+                    COUNT(a.id) FILTER (WHERE a.schedule_id IS NULL)::int AS unassigned_count,
+                    COUNT(a.id) FILTER (WHERE ss.user_id IS NOT NULL AND ss.user_id <> $1)::int AS other_assigned_count
+             FROM users s
+             LEFT JOIN appointments a ON a.user_id = s.user_id
+             LEFT JOIN staff_schedules ss ON ss.id = a.schedule_id
+             WHERE s.role = 'student'
+             GROUP BY s.user_id, s.first_name, s.last_name, s.student_number, s.course, s.year_level, s.section
+             ORDER BY s.last_name, s.first_name`, [req.user.id]);
+        res.json(rows.map(row => ({ ...row, next_date: row.next_date ? String(row.next_date).slice(0, 10) : null })));
+    } catch (error) {
+        handleError(res, 'Fetching students', error);
+    }
+});
+
+// STAFF CALENDAR (default combined view): appointments assigned to the
+// logged-in staff member plus currently unassigned appointments (no
+// schedule), across all students. Assignment is never changed by reading.
+app.get('/api/admin/my-appointments', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            `SELECT a.id, a.reference_number, a.user_id, a.schedule_id, a.appointment_type_id,
+                    ss.user_id AS assigned_staff_id,
+                    a.appointment_date::text AS appointment_date, a.appointment_time::text AS appointment_time,
+                    a.reason, a.additional_information, a.status, a.created_at, a.updated_at,
+                    s.student_number, concat_ws(' ', s.first_name, s.last_name) AS student_name,
+                    s.email AS student_email, s.course, s.year_level, s.section, s.contact_number,
+                    staff.first_name AS admin_first_name, staff.last_name AS admin_last_name, staff.position AS admin_position,
+                    t.name AS appointment_type_name, t.duration_minutes,
+                    att.status AS attendance_status, att.checked_in_at
+             FROM appointments a
+             LEFT JOIN staff_schedules ss ON ss.id = a.schedule_id
+             JOIN users s ON s.user_id = a.user_id
+             LEFT JOIN users staff ON staff.user_id = ss.user_id
+             LEFT JOIN appointment_types t ON t.id = a.appointment_type_id
+             LEFT JOIN appointment_attendance att ON att.appointment_id = a.id
+             WHERE (ss.user_id = $1 OR a.schedule_id IS NULL) AND s.role = 'student'
+             ORDER BY a.appointment_date DESC, a.appointment_time DESC, a.id DESC`,
+            [req.user.id]);
+        res.json(rows);
+    } catch (error) {
+        handleError(res, 'Fetching assigned appointments', error);
+    }
+});
+
+// STAFF CALENDAR (individual view): all appointments of one student.
+// Clinic-wide staff authorization applies (any authenticated staff may
+// review any student's appointments, as elsewhere in CCAR); the read is
+// audit-logged below. Students with no appointments return an empty list.
+app.get('/api/admin/my-students/:studentId/appointments', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    if (!accountIdIsValid(req.params.studentId)) return res.status(400).json({ error: 'Student ID is invalid' });
+    try {
+        const student = await pool.query(`SELECT user_id FROM users WHERE user_id = $1 AND role = 'student'`, [Number(req.params.studentId)]);
+        if (!student.rows[0]) {
+            return res.status(404).json({ error: 'Student not found' });
+        }
+        const { rows } = await pool.query(
+            `SELECT a.id, a.reference_number, a.user_id, a.schedule_id, a.appointment_type_id,
+                    ss.user_id AS assigned_staff_id,
+                    a.appointment_date::text AS appointment_date, a.appointment_time::text AS appointment_time,
+                    a.reason, a.additional_information, a.status, a.created_at, a.updated_at,
+                    s.student_number, concat_ws(' ', s.first_name, s.last_name) AS student_name,
+                    s.email AS student_email, s.course, s.year_level, s.section, s.contact_number,
+                    staff.first_name AS admin_first_name, staff.last_name AS admin_last_name, staff.position AS admin_position,
+                    t.name AS appointment_type_name, t.duration_minutes,
+                    att.status AS attendance_status, att.checked_in_at
+             FROM appointments a
+             LEFT JOIN staff_schedules ss ON ss.id = a.schedule_id
+             JOIN users s ON s.user_id = a.user_id
+             LEFT JOIN users staff ON staff.user_id = ss.user_id
+             LEFT JOIN appointment_types t ON t.id = a.appointment_type_id
+             LEFT JOIN appointment_attendance att ON att.appointment_id = a.id
+             WHERE a.user_id = $1
+             ORDER BY a.appointment_date DESC, a.appointment_time DESC, a.id DESC`,
+            [Number(req.params.studentId)]);
+        await auditClinicalRecordRead(pool, {
+            actorId: req.user.id, actorRole: req.user.role, resource: 'assigned_student_calendar',
+            subjectType: 'student', subjectIds: rows.map(row => row.id), studentId: Number(req.params.studentId)
+        });
+        res.json(rows);
+    } catch (error) {
+        handleError(res, 'Fetching assigned student appointments', error);
+    }
+});
+
+// STAFF CALENDAR: unassigned advance requests (no schedule/staff yet) that
+// any staff member may triage from the unified Appointments page.
+app.get('/api/admin/advance-requests', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
+    try {
+        const { rows } = await pool.query(
+            `SELECT a.id, a.reference_number, a.user_id, a.appointment_type_id,
+                    a.appointment_date::text AS appointment_date, a.appointment_time::text AS appointment_time,
+                    a.reason, a.additional_information, a.status, a.created_at,
+                    s.student_number, concat_ws(' ', s.first_name, s.last_name) AS student_name,
+                    s.email AS student_email, s.course, s.year_level, s.section, s.contact_number,
+                    t.name AS appointment_type_name, t.duration_minutes
+             FROM appointments a
+             JOIN users s ON s.user_id = a.user_id
+             LEFT JOIN appointment_types t ON t.id = a.appointment_type_id
+             WHERE a.schedule_id IS NULL AND a.additional_information->>'request_kind' = 'advance'
+             ORDER BY a.appointment_date, a.appointment_time, a.id`);
+        res.json(rows);
+    } catch (error) {
+        handleError(res, 'Fetching advance appointment requests', error);
+    }
+});
+
 app.get('/api/admin/appointments/:id/history', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
     if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Appointment ID is invalid' });
     try {
@@ -2102,8 +2220,8 @@ app.patch('/api/admin/reschedule-requests/:id', authenticateToken, authorizeRole
 
         const schedule = await client.query(
             `SELECT ss.id, ss.user_id FROM staff_schedules ss JOIN users staff ON staff.user_id=ss.user_id
-             WHERE ss.id=$1 AND ss.is_available=TRUE AND ss.available_date=$2::date
-               AND ss.available_date >= CURRENT_DATE AND $3::time >= ss.start_time AND $3::time < ss.end_time
+             WHERE ss.id=$1 AND ss.is_available=TRUE AND $2::date>=CURRENT_DATE AND (ss.available_date=$2::date OR (ss.is_recurring=TRUE AND ss.weekday=EXTRACT(DOW FROM $2::date)::int))
+               AND $3::time >= ss.start_time AND $3::time < ss.end_time
                AND staff.role='admin' AND staff.is_active=TRUE FOR UPDATE OF ss`,
             [request.rows[0].requested_schedule_id, request.rows[0].requested_date, request.rows[0].requested_time]
         );
@@ -2422,8 +2540,7 @@ app.patch(
                 const schedule = await client.query(
                     `SELECT ss.id, ss.user_id
                      FROM staff_schedules ss JOIN users staff ON staff.user_id = ss.user_id
-                     WHERE ss.is_available = TRUE AND ss.available_date = $1::date
-                       AND ss.available_date >= CURRENT_DATE AND $2::time >= ss.start_time AND $2::time < ss.end_time
+                     WHERE ss.is_available = TRUE AND $1::date >= CURRENT_DATE AND (ss.available_date = $1::date OR (ss.is_recurring = TRUE AND ss.weekday = EXTRACT(DOW FROM $1::date)::int)) AND $2::time >= ss.start_time AND $2::time < ss.end_time
                        AND staff.role = 'admin' AND staff.is_active = TRUE
                      ORDER BY ss.id LIMIT 1 FOR UPDATE OF ss`,
                     [appointment_date, appointment_time]
@@ -2490,24 +2607,54 @@ app.post(
     authenticateToken,
     authorizeRole(['admin', 'super_admin']),
     async (req, res) => {
-        const {
-            available_date,
-            start_time,
-            end_time
-        } = req.body || {};
+        const { available_date, weekday, start_time, end_time } = req.body || {};
+        const recurring = weekday !== undefined && weekday !== null;
 
-        if (!isValidDateOnly(available_date) || !isValidTime(start_time) || !isValidTime(end_time)) {
-            return res.status(400).json({
-                error: 'Date, start time, and end time are required'
-            });
+        if (!isValidTime(start_time) || !isValidTime(end_time)) {
+            return res.status(400).json({ error: 'Start time and end time are required' });
         }
-
         if (end_time <= start_time) {
-            return res.status(400).json({
-                error: 'End time must be later than start time'
-            });
+            return res.status(400).json({ error: 'End time must be later than start time' });
+        }
+        if (recurring) {
+            const day = Number(weekday);
+            if (!Number.isInteger(day) || day < 0 || day > 6) {
+                return res.status(400).json({ error: 'Day of the week must be a number from 0 (Sunday) to 6 (Saturday)' });
+            }
+            try {
+                const sample = await pool.query(
+                    'SELECT (CURRENT_DATE + (($1::int - EXTRACT(DOW FROM CURRENT_DATE)::int + 7) % 7))::text AS sample_date', [day]);
+                if (!await validateClinicWindow(pool, sample.rows[0].sample_date, start_time, end_time)) {
+                    return res.status(400).json({ error: 'Schedule must fall within the configured clinic operating hours for that weekday' });
+                }
+                const overlap = await pool.query(
+                    `SELECT 1 FROM staff_schedules
+                     WHERE user_id = $1 AND is_available = TRUE AND start_time < $4::time AND end_time > $3::time
+                       AND ((is_recurring = TRUE AND weekday = $2)
+                            OR (is_recurring = FALSE AND EXTRACT(DOW FROM available_date)::int = $2))
+                     LIMIT 1`,
+                    [req.user.id, day, start_time, end_time]
+                );
+                if (overlap.rows.length) {
+                    return res.status(409).json({ error: 'This weekly schedule overlaps another schedule for the same staff member and day' });
+                }
+                const { rows } = await pool.query(
+                    `INSERT INTO staff_schedules (user_id, available_date, weekday, is_recurring, start_time, end_time)
+                     VALUES ($1, NULL, $2, TRUE, $3, $4) RETURNING *`,
+                    [req.user.id, day, start_time, end_time]
+                );
+                await logActivity(req.user.id, req.user.role, 'schedule_created', {
+                    schedule_id: rows[0].id, weekday: day, is_recurring: true
+                });
+                return res.status(201).json({ message: 'Weekly schedule added successfully', schedule: rows[0] });
+            } catch (error) {
+                return handleError(res, 'Creating weekly schedule', error);
+            }
         }
 
+        if (!isValidDateOnly(available_date)) {
+            return res.status(400).json({ error: 'Date, start time, and end time are required' });
+        }
         try {
             const futureDate = await pool.query('SELECT $1::date >= CURRENT_DATE AS valid', [available_date]);
             if (!futureDate.rows[0].valid) return res.status(400).json({ error: 'Schedule date must be today or later' });
@@ -2516,8 +2663,9 @@ app.post(
             }
             const overlap = await pool.query(
                 `SELECT 1 FROM staff_schedules
-                 WHERE user_id = $1 AND available_date = $2::date
-                   AND start_time < $4::time AND end_time > $3::time
+                 WHERE user_id = $1 AND is_available = TRUE AND start_time < $4::time AND end_time > $3::time
+                   AND (available_date = $2::date
+                        OR (is_recurring = TRUE AND weekday = EXTRACT(DOW FROM $2::date)::int))
                  LIMIT 1`,
                 [req.user.id, available_date, start_time, end_time]
             );
@@ -2525,33 +2673,14 @@ app.post(
                 return res.status(409).json({ error: 'This schedule overlaps another schedule for the same staff member' });
             }
             const { rows } = await pool.query(
-                `INSERT INTO staff_schedules
-                    (
-                        user_id,
-                        available_date,
-                        start_time,
-                        end_time
-                    )
-                 VALUES ($1, $2, $3, $4)
-                 RETURNING *`,
-                [
-                    req.user.id,
-                    available_date,
-                    start_time,
-                    end_time
-                ]
+                `INSERT INTO staff_schedules (user_id, available_date, weekday, is_recurring, start_time, end_time)
+                 VALUES ($1, $2, NULL, FALSE, $3, $4) RETURNING *`,
+                [req.user.id, available_date, start_time, end_time]
             );
-
-            await logActivity(
-                req.user.id,
-                req.user.role,
-                'schedule_created',
-                {
-                    schedule_id: rows[0].id,
-                    available_date
-                }
-            );
-
+            await logActivity(req.user.id, req.user.role, 'schedule_created', {
+                schedule_id: rows[0].id,
+                available_date
+            });
             res.status(201).json({
                 message: 'Schedule added successfully',
                 schedule: rows[0]
@@ -2925,11 +3054,11 @@ app.get('/api/available-slots', authenticateToken, authorizeRole(['student']), a
         );
         if (clinicHours.rows[0]?.is_closed) return res.json([]);
         const schedules = await pool.query(
-            `SELECT ss.id AS schedule_id, ss.user_id, ss.available_date::text AS date,
+            `SELECT ss.id AS schedule_id, ss.user_id, $1::date::text AS date, ss.weekday, ss.is_recurring,
                     ss.start_time::text AS start_time, ss.end_time::text AS end_time,
                     u.first_name AS staff_first_name, u.last_name AS staff_last_name
              FROM staff_schedules ss JOIN users u ON u.user_id=ss.user_id
-             WHERE ss.is_available=TRUE AND ss.available_date=$1::date AND ss.available_date>=CURRENT_DATE
+             WHERE ss.is_available=TRUE AND $1::date>=CURRENT_DATE AND (ss.available_date=$1::date OR (ss.is_recurring=TRUE AND ss.weekday=EXTRACT(DOW FROM $1::date)::int))
                AND u.role='admin' AND u.is_active=TRUE AND ($2::int IS NULL OR ss.id=$2)
              ORDER BY ss.start_time, ss.id`,
             [date, schedule_id === undefined ? null : Number(schedule_id)]
@@ -3017,6 +3146,8 @@ app.get(
                     ss.id,
                     ss.user_id,
                     ss.available_date::text AS available_date,
+                    ss.weekday,
+                    ss.is_recurring,
                     ss.start_time,
                     ss.end_time,
                     ss.is_available,
@@ -3027,11 +3158,12 @@ app.get(
                  JOIN users ad
                     ON ss.user_id = ad.user_id
                  WHERE ss.is_available = TRUE
-                   AND ss.available_date >= CURRENT_DATE
+                   AND (ss.available_date >= CURRENT_DATE OR ss.is_recurring = TRUE)
                    AND ad.is_active = TRUE
                    AND ad.role = 'admin'
                  ORDER BY
-                    ss.available_date,
+                    ss.available_date NULLS LAST,
+                    ss.weekday NULLS LAST,
                     ss.start_time`
             );
 
@@ -3048,8 +3180,9 @@ app.get('/api/doctors', authenticateToken, authorizeRole(['student']), async (re
     try {
         const { rows } = await pool.query(
             `SELECT u.user_id AS id, u.first_name, u.last_name, u.position,
-                    MIN(ss.available_date) FILTER (WHERE ss.is_available) AS next_available_date,
-                    COUNT(ss.id) FILTER (WHERE ss.is_available AND ss.available_date >= CURRENT_DATE)::int AS upcoming_schedules
+                    LEAST(MIN(ss.available_date) FILTER (WHERE ss.is_available),
+                          MIN(CURRENT_DATE + ((ss.weekday - EXTRACT(DOW FROM CURRENT_DATE)::int + 7) % 7)) FILTER (WHERE ss.is_available AND ss.is_recurring = TRUE)) AS next_available_date,
+                    COUNT(ss.id) FILTER (WHERE ss.is_available AND (ss.available_date >= CURRENT_DATE OR ss.is_recurring = TRUE))::int AS upcoming_schedules
              FROM users u
              LEFT JOIN staff_schedules ss ON ss.user_id = u.user_id
              WHERE u.role = 'admin' AND u.is_active = TRUE
@@ -3080,6 +3213,8 @@ app.get(
                     ss.id,
                     ss.user_id,
                     ss.available_date::text AS available_date,
+                    ss.weekday,
+                    ss.is_recurring,
                     ss.start_time,
                     ss.end_time,
                     ss.is_available,
@@ -3101,13 +3236,76 @@ app.get(
 );
 
 app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
-    const { available_date, start_time, end_time } = req.body || {};
-    if (!accountIdIsValid(req.params.id) || !isValidDateOnly(available_date)
-        || !isValidTime(start_time) || !isValidTime(end_time)
+    const { available_date, weekday, start_time, end_time } = req.body || {};
+    const recurring = weekday !== undefined && weekday !== null;
+    if (!accountIdIsValid(req.params.id) || !isValidTime(start_time) || !isValidTime(end_time)
         || end_time <= start_time || (req.body.is_available !== undefined && typeof req.body.is_available !== 'boolean')) {
+        return res.status(400).json({ error: 'Valid start time and later end time are required' });
+    }
+    if (recurring && (!Number.isInteger(Number(weekday)) || Number(weekday) < 0 || Number(weekday) > 6)) {
+        return res.status(400).json({ error: 'Day of the week must be a number from 0 (Sunday) to 6 (Saturday)' });
+    }
+    if (!recurring && !isValidDateOnly(available_date)) {
         return res.status(400).json({ error: 'Valid date, start time, and later end time are required' });
     }
     try {
+        if (recurring) {
+            const day = Number(weekday);
+            const sample = await pool.query(
+                'SELECT (CURRENT_DATE + (($1::int - EXTRACT(DOW FROM CURRENT_DATE)::int + 7) % 7))::text AS sample_date', [day]);
+            if (!await validateClinicWindow(pool, sample.rows[0].sample_date, start_time, end_time)) {
+                return res.status(400).json({ error: 'Schedule must fall within the configured clinic operating hours for that weekday' });
+            }
+            const current = await pool.query(
+                `SELECT user_id FROM staff_schedules WHERE id=$1 AND ($2::boolean OR user_id=$3)`,
+                [Number(req.params.id), req.user.role === 'super_admin', req.user.id]
+            );
+            if (!current.rows[0]) {
+                const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
+                return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member’s schedule' : 'Schedule not found' });
+            }
+            const overlap = await pool.query(
+                `SELECT 1 FROM staff_schedules
+                 WHERE user_id=$1 AND id<>$3 AND is_available = TRUE AND start_time < $5::time AND end_time > $4::time
+                   AND ((is_recurring = TRUE AND weekday = $2)
+                        OR (is_recurring = FALSE AND EXTRACT(DOW FROM available_date)::int = $2))
+                 LIMIT 1`,
+                [current.rows[0].user_id, day, Number(req.params.id), start_time, end_time]
+            );
+            if (overlap.rows.length) return res.status(409).json({ error: 'This weekly schedule overlaps another schedule for the same staff member and day' });
+            const affected = await pool.query(
+                `SELECT a.id, a.reference_number, a.appointment_date::text AS appointment_date,
+                        a.appointment_time::text AS appointment_time, a.status,
+                        s.first_name AS student_first_name, s.last_name AS student_last_name
+                 FROM appointments a
+                 LEFT JOIN appointment_types t ON t.id=a.appointment_type_id
+                 LEFT JOIN users s ON s.user_id=a.user_id
+                 WHERE a.schedule_id=$1 AND a.status IN ('pending','confirmed','checked_in','in_consultation')
+                   AND a.appointment_date >= CURRENT_DATE
+                   AND EXTRACT(DOW FROM a.appointment_date)::int = $2
+                   AND ($3::boolean=FALSE OR a.appointment_time<$4::time
+                        OR CASE WHEN t.duration_minutes IS NULL THEN a.appointment_time >= $5::time
+                             ELSE a.appointment_time + (t.duration_minutes * INTERVAL '1 minute') > $5::time
+                                  OR MOD(EXTRACT(EPOCH FROM (a.appointment_time-$4::time))::int, t.duration_minutes * 60)<>0 END)
+                 ORDER BY a.appointment_date, a.appointment_time, a.id`,
+                [Number(req.params.id), day, req.body.is_available ?? true, start_time, end_time]
+            );
+            if (affected.rows.length) return res.status(409).json({
+                error: `This change would affect ${affected.rows.length} appointment${affected.rows.length === 1 ? '' : 's'}. Review them and propose alternatives before editing the schedule.`,
+                affected_appointments: affected.rows
+            });
+            const { rows } = await pool.query(`UPDATE staff_schedules SET available_date=NULL, weekday=$1, is_recurring=TRUE, start_time=$2, end_time=$3,
+                    is_available=COALESCE($4, is_available)
+                WHERE id=$5 AND ($6::boolean OR user_id=$7) RETURNING *`,
+            [day, start_time, end_time, req.body.is_available ?? null, Number(req.params.id), req.user.role === 'super_admin', req.user.id]);
+            if (!rows[0]) {
+                const exists = await pool.query('SELECT id FROM staff_schedules WHERE id=$1', [Number(req.params.id)]);
+                return res.status(exists.rows[0] ? 403 : 404).json({ error: exists.rows[0] ? 'You cannot edit another staff member’s schedule' : 'Schedule not found' });
+            }
+            await logActivity(req.user.id, req.user.role, 'schedule_updated', { schedule_id: rows[0].id, weekday: day, is_recurring: true });
+            return res.json({ message: 'Weekly schedule updated successfully', schedule: rows[0] });
+        }
+
         const futureDate = await pool.query('SELECT $1::date >= CURRENT_DATE AS valid', [available_date]);
         if (!futureDate.rows[0].valid) return res.status(400).json({ error: 'Schedule date must be today or later' });
         if (!await validateClinicWindow(pool, available_date, start_time, end_time)) {
@@ -3123,8 +3321,9 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin', '
         }
         const overlap = await pool.query(
             `SELECT 1 FROM staff_schedules
-             WHERE user_id=$1 AND available_date=$2::date AND id<>$3
-               AND start_time < $5::time AND end_time > $4::time LIMIT 1`,
+             WHERE user_id=$1 AND id<>$3 AND is_available = TRUE AND start_time < $5::time AND end_time > $4::time
+               AND (available_date=$2::date OR (is_recurring = TRUE AND weekday = EXTRACT(DOW FROM $2::date)::int))
+             LIMIT 1`,
             [current.rows[0].user_id, available_date, Number(req.params.id), start_time, end_time]
         );
         if (overlap.rows.length) return res.status(409).json({ error: 'This schedule overlaps another schedule for the same staff member' });
@@ -3147,7 +3346,7 @@ app.put('/api/admin/schedules/:id', authenticateToken, authorizeRole(['admin', '
             error: `This change would affect ${affected.rows.length} appointment${affected.rows.length === 1 ? '' : 's'}. Review them and propose alternatives before editing the schedule.`,
             affected_appointments: affected.rows
         });
-        const { rows } = await pool.query(`UPDATE staff_schedules SET available_date=$1, start_time=$2, end_time=$3,
+        const { rows } = await pool.query(`UPDATE staff_schedules SET available_date=$1, weekday=NULL, is_recurring=FALSE, start_time=$2, end_time=$3,
                 is_available=COALESCE($4, is_available)
             WHERE id=$5 AND ($6::boolean OR user_id=$7) RETURNING *`,
         [available_date, start_time, end_time, req.body.is_available ?? null, Number(req.params.id), req.user.role === 'super_admin', req.user.id]);
@@ -3248,6 +3447,7 @@ app.get(
                         AS full_name,
                     s.course,
                     s.year_level,
+                    s.contact_number,
                     MAX(r.visit_date) AS last_visit,
                     COUNT(r.id)::int AS record_count
                 FROM users s
@@ -3260,7 +3460,8 @@ app.get(
                     s.first_name,
                     s.last_name,
                     s.course,
-                    s.year_level
+                    s.year_level,
+                    s.contact_number
                 ORDER BY s.first_name ASC, s.last_name ASC
             `);
 

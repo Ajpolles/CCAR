@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const reportsPage = await readFile(new URL('../src/pages/admin/AppointmentReports.jsx', import.meta.url), 'utf8');
-const manageAppointments = await readFile(new URL('../src/pages/admin/ManageAppointments.jsx', import.meta.url), 'utf8');
+const manageAppointments = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
 const adminDashboard = await readFile(new URL('../src/pages/admin/adminDashboard.jsx', import.meta.url), 'utf8');
 const bookAppointment = await readFile(new URL('../src/pages/student/BookAppointment.jsx', import.meta.url), 'utf8');
 const apiService = await readFile(new URL('../src/services/api.js', import.meta.url), 'utf8');
@@ -23,16 +23,15 @@ test('appointment reports load filters through the staff-authorized endpoint', (
 });
 
 test('staff appointment review shows Accept/Refuse without individual-permission gating', () => {
-    // Details-modal review actions for pending appointments.
-    assert.ok(manageAppointments.includes("aria-label=\"Review appointment request\""));
-    assert.ok(manageAppointments.includes('Accept appointment'));
-    assert.ok(manageAppointments.includes('Refuse appointment'));
-    assert.ok(manageAppointments.includes("viewAppt.status === 'pending'"));
+    // Calendar appointment modal review actions for pending appointments.
+    assert.ok(manageAppointments.includes('aria-modal="true"'));
+    assert.ok(manageAppointments.includes('Refuse this request'));
+    assert.ok(manageAppointments.includes("status === 'pending'"));
     // Row actions use the same Accept/Refuse wording.
     assert.ok(manageAppointments.includes('Accept'));
     assert.ok(manageAppointments.includes('Refuse'));
     // No staff-facing screen hides student details behind an individual grant.
-    for (const [name, page] of [['ManageAppointments', manageAppointments], ['adminDashboard', adminDashboard]]) {
+    for (const [name, page] of [['DoctorCalendar', manageAppointments], ['adminDashboard', adminDashboard]]) {
         assert.equal(page.includes('can_view_sensitive_details'), false, `${name} should not gate on can_view_sensitive_details`);
         assert.equal(page.includes('Restricted'), false, `${name} should not render Restricted placeholders for staff`);
     }
@@ -59,7 +58,7 @@ test('student dashboard surfaces booking, next step, and notifications', async (
     assert.ok(studentDashboard.includes('pending request'));
     assert.ok(studentDashboard.includes('specialtyShortcuts'));
     const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
-    assert.ok(studentLayout.includes('student-topnav'));
+    assert.ok(studentLayout.includes('TopNavigation'));
     assert.ok(studentLayout.includes('Find Doctors'));
     assert.ok(studentLayout.includes('My Health Records'));
     assert.equal(studentLayout.includes('sidebar'), false);
@@ -68,7 +67,7 @@ test('student dashboard surfaces booking, next step, and notifications', async (
 
 test('advance appointment request is offered in booking and labelled for staff', async () => {
     const server = await readFile(new URL('../backend/server.js', import.meta.url), 'utf8');
-    const manageAppointments = await readFile(new URL('../src/pages/admin/ManageAppointments.jsx', import.meta.url), 'utf8');
+    const manageAppointments = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
     assert.ok(bookAppointment.includes('Advance Appointment Request — Not Yet Confirmed'));
     assert.ok(bookAppointment.includes("'/api/appointments/advance'") || bookAppointment.includes('"/api/appointments/advance"') || bookAppointment.includes('/api/appointments/advance'));
     assert.ok(bookAppointment.includes('noSlotsForDate'));
@@ -96,18 +95,20 @@ test('API base URL normalization and Vite proxy prevent /api 404s', () => {
 
 test('complete workflow surfaces: upload, filters, dashboard stats, history, cancel reason', async () => {
     const server = await readFile(new URL('../backend/server.js', import.meta.url), 'utf8');
-    const manageAppointments = await readFile(new URL('../src/pages/admin/ManageAppointments.jsx', import.meta.url), 'utf8');
+    const manageAppointments = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
     const adminDashboard = await readFile(new URL('../src/pages/admin/adminDashboard.jsx', import.meta.url), 'utf8');
     assert.ok(server.includes("'/api/student/documents'"));
     assert.ok(server.includes("'/api/admin/appointments/:id/consent'"));
     assert.ok(bookAppointment.includes('/api/student/documents'));
     assert.ok(bookAppointment.includes('Supporting documents (optional'));
-    assert.ok(manageAppointments.includes('Filter by request kind'));
-    assert.ok(manageAppointments.includes('Filter by urgency'));
-    assert.ok(manageAppointments.includes('Medical history &amp; supporting documents') || manageAppointments.includes('Medical history & supporting documents'));
+    assert.equal(manageAppointments.includes('Advance requests (unassigned)'), false, 'no duplicate per-appointment advance entries in the student list');
+    assert.ok(manageAppointments.includes('Consultation record'));
+    assert.ok(manageAppointments.includes('Previous consultations'));
     assert.ok(manageAppointments.includes('Cancellation reason (required'));
-    assert.ok(adminDashboard.includes('Pending Advance Requests'));
-    assert.ok(adminDashboard.includes('In Consultation'));
+    assert.ok(adminDashboard.includes('Clinic Calendar'));
+    assert.ok(adminDashboard.includes('Quick Actions'));
+    assert.ok(adminDashboard.includes('Upcoming Appointments'));
+    assert.ok(adminDashboard.includes('/admin/appointments?status=pending'));
     assert.ok(studentDashboard.includes('My Appointments'));
 });
 
@@ -121,8 +122,11 @@ test('appointment calendars use real endpoints and are routed for both roles', a
     assert.ok(appJsx.includes('/admin/calendar'));
     const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
     const adminLayout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
-    assert.ok(studentLayout.includes('to="/student/appointments"'), 'student sidebar Appointments link must match the registered route');
-    assert.ok(adminLayout.includes('to="/admin/calendar"'), 'staff sidebar Calendar link must match the registered route');
+    assert.ok(studentLayout.includes("to: '/student/appointments'"), 'student TopNavigation Appointments item must match the registered route');
+    assert.equal(adminLayout.includes('My Schedule'), false, 'My Schedule nav item renamed to Appointments');
+    assert.ok(adminLayout.includes("to: '/admin/appointments'"), 'staff TopNavigation Appointments item must match the unified route');
+    assert.ok(adminLayout.includes('TopNavigation'));
+    assert.equal(adminLayout.includes('sidebar'), false);
     assert.ok(studentCalendar.includes("apiFetch('/api/schedules'"));
     assert.ok(studentCalendar.includes("apiFetch('/api/appointments'"));
     assert.ok(studentCalendar.includes('schedule_id='));
@@ -140,10 +144,18 @@ test('appointment calendars use real endpoints and are routed for both roles', a
     assert.ok(studentLayout.includes('My Appointments'));
     assert.ok(studentCalendar.includes('/information-requests/'));
     assert.ok(studentCalendar.includes('Withdraw request'));
-    assert.ok(doctorCalendar.includes("apiFetch('/api/admin/appointments'"));
-    assert.ok(doctorCalendar.includes('additional_information?.request_kind'));
+    assert.ok(doctorCalendar.includes("apiFetch('/api/admin/my-students'"));
+    assert.ok(doctorCalendar.includes('/appointments`'));
+    assert.equal(doctorCalendar.includes("apiFetch('/api/admin/appointments',"), false);
+    assert.ok(doctorCalendar.includes('/api/admin/my-students/${studentId}/appointments'));
+    assert.ok(doctorCalendar.includes("'/api/admin/my-appointments'"));
+    assert.ok(doctorCalendar.includes('All Students'));
+    assert.ok(doctorCalendar.includes("current === student.id ? 'all' : student.id"), 'clicking the selected student again must toggle back to all');
     assert.ok(calendarCss.includes('.cc-event--available'));
     assert.ok(calendarCss.includes('.cc-event--advance'));
+    assert.ok(calendarCss.includes('overflow: visible'));
+    const calendarJsx = await readFile(new URL('../src/components/AppointmentCalendar.jsx', import.meta.url), 'utf8');
+    assert.ok(calendarJsx.includes('contentHeight'), 'event cards must grow to fit their text instead of clipping');
     assert.ok(clinicalPrivacy.includes('duration_minutes AS duration_minutes'));
     // No hardcoded sample people from the reference screenshot.
     for (const sample of ['Dr. Sarah Johnson', 'Emma Collins', 'Darlene Robertson']) {
@@ -194,7 +206,7 @@ test('unified appointments page embeds doctors, booking, and calendar; old route
     assert.ok(appJsx.includes('path="/student/doctors" element={<Navigate to="/student/appointments"'));
     assert.ok(appJsx.includes('path="/student/calendar" element={<Navigate to="/student/appointments?tab=schedule"'));
     assert.equal(studentLayout.includes('to="/student/doctors"'), false);
-    assert.ok(studentLayout.includes('to="/student/appointments"'));
+    assert.ok(studentLayout.includes("to: '/student/appointments'"));
     for (const sample of ['Cris Jhonsan', 'Dr. Sarah Johnson', 'Emma Collins']) {
         assert.equal(unified.includes(sample), false);
     }
@@ -207,7 +219,7 @@ test('standalone Book Appointments page is retired in favour of the unified page
     assert.ok(appJsx.includes('path="/student/book-appointment" element={<BookAppointmentRedirect />}'));
     assert.equal(studentLayout.includes('to="/student/book-appointment"'), false);
     assert.equal(studentLayout.includes('Book Appointment'), false);
-    assert.ok(studentLayout.includes('to="/student/appointments"'));
+    assert.ok(studentLayout.includes("to: '/student/appointments'"));
 });
 
 test('standalone Waitlists page retired; waitlist lives inside My Schedule', async () => {
@@ -231,6 +243,116 @@ test('no duplicate student search bars: only the Appointments doctor search rema
     assert.equal(layout.includes('submitSearch'), false);
     assert.ok(unified.includes('aria-label="Search doctors or specialists"'));
     assert.equal(calendar.includes('aria-label="Search doctors"'), false);
+});
+
+test('dashboards share the navigation design tokens (padding, accent, focus)', async () => {
+    const topNavCss = await readFile(new URL('../src/layouts/TopNavigation.css', import.meta.url), 'utf8');
+    const dashCss = await readFile(new URL('../src/pages/student/DashboardRefresh.css', import.meta.url), 'utf8');
+    assert.ok(topNavCss.includes('.topnav-page.page-content { padding: 18px 18px 26px; }'));
+    assert.ok(dashCss.includes('.dash-page .submit-btn { background: #2f9df4;'));
+    assert.ok(dashCss.includes('.dash-card-head h3'));
+});
+
+test('staff pages share the student design tokens via StaffDesign.css', async () => {
+    const adminLayout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    const staffCss = await readFile(new URL('../src/layouts/StaffDesign.css', import.meta.url), 'utf8');
+    const patientCss = await readFile(new URL('../src/pages/admin/PatientRecords.css', import.meta.url), 'utf8');
+    assert.ok(adminLayout.includes('StaffDesign.css'));
+    assert.ok(staffCss.includes('.topnav-page .submit-btn'));
+    assert.ok(staffCss.includes('#2f9df4'));
+    assert.equal(/#2563eb|#3b82f6|#1d4ed8/i.test(patientCss), false, 'legacy blues token-swapped to nav blue');
+});
+
+test('clinic availability saves are duplicate-safe and token-styled', async () => {
+    const clinicPage = await readFile(new URL('../src/pages/admin/ManageClinicAvailability.jsx', import.meta.url), 'utf8');
+    assert.ok(clinicPage.includes('clinic-availability-page'));
+    assert.ok(clinicPage.includes('setSaving(true)'));
+    assert.ok(clinicPage.includes('disabled={saving}'));
+    assert.ok(clinicPage.includes('finally { setSaving(false); }'));
+});
+
+test('staff shell is locked to the viewport with contained scrolling', async () => {
+    const staffCss = await readFile(new URL('../src/layouts/StaffDesign.css', import.meta.url), 'utf8');
+    const adminLayout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    assert.ok(adminLayout.includes('topnav-shell staff-shell'));
+    assert.ok(staffCss.includes('height: 100dvh'));
+    assert.ok(staffCss.includes('.staff-shell .topnav-page'));
+    assert.ok(staffCss.includes('overflow-y: auto'));
+});
+
+test('staff nav drops Follow-ups and Schedules pages; Settings is functional', async () => {
+    const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+    const layout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    const settings = await readFile(new URL('../src/pages/admin/StaffSettings.jsx', import.meta.url), 'utf8');
+
+    assert.equal(app.includes('ManageSchedules'), false, 'Schedules page component must not be routed');
+    assert.equal(app.includes('ManageFollowUps'), false, 'Follow-up page component must not be routed');
+    assert.ok(app.includes('path="/admin/settings"'), 'Settings route exists');
+    assert.ok(app.includes('path="/admin/schedules" element={<Navigate to="/admin/clinic-availability"'), 'old schedules URL redirects to Clinic Availability');
+    assert.ok(app.includes('path="/admin/clinic-availability"'), 'Clinic Availability route intact');
+
+    assert.equal(layout.includes("label: 'Follow-ups'"), false);
+    assert.equal(layout.includes("label: 'Schedules'"), false);
+    assert.ok(layout.includes("label: 'Settings', to: '/admin/settings'"), 'Settings in staff nav');
+    assert.equal(layout.includes('My Admin Profile'), false, 'profile lives on Settings, not a duplicate modal');
+
+    assert.ok(settings.includes("apiFetch('/api/admin/profile'"), 'Settings loads the staff profile');
+    assert.ok(settings.includes("apiFetch('/api/auth/change-password'"), 'Settings changes the password');
+    assert.ok(settings.includes("apiFetch('/api/notifications/read-all'"), 'Settings marks notifications read');
+    assert.ok(settings.includes('Account Settings'));
+    assert.ok(settings.includes('Notification Settings'));
+    assert.ok(settings.includes('Display Preferences'));
+
+    assert.ok(settings.includes('Appointment Disclaimer and Consent'), 'consent lives on Settings');
+    assert.ok(settings.includes("apiFetch('/api/admin/appointment-consent'"), 'Settings loads/saves the consent policy');
+    assert.ok(settings.includes('Profession-Specific Disclaimers'), 'profession disclaimers live on Settings');
+    assert.ok(settings.includes("apiFetch(`/api/admin/profession-disclaimers/${encodeURIComponent(professionKey)}`"), 'Settings saves profession disclaimers');
+    assert.ok(settings.includes('canonicalSpecialty(user?.position)'), 'staff still only edit their own profession template');
+    assert.ok(app.includes('path="/super-admin/settings"'), 'Super Admin keeps a Settings route for disclaimer management');
+});
+
+test('clinic availability keeps only schedules and exceptions; policies moved or removed', async () => {
+    const clinicPage = await readFile(new URL('../src/pages/admin/ManageClinicAvailability.jsx', import.meta.url), 'utf8');
+    for (const removed of ['Weekly clinic hours', 'Student self check-in policy', 'Appointment booking and reminder policy', 'Appointment disclaimer and consent', 'Profession-specific disclaimers', '/api/admin/clinic-hours', '/api/admin/attendance-policy', '/api/admin/appointment-policy', '/api/admin/appointment-consent', '/api/admin/profession-disclaimers']) {
+        assert.equal(clinicPage.includes(removed), false, `Clinic Availability must not contain ${removed}`);
+    }
+    assert.ok(clinicPage.includes('Add Weekly Schedule'), 'weekly schedule form present');
+    assert.ok(clinicPage.includes('Day of Week'), 'weekday selector present');
+    assert.equal(clinicPage.includes('schedule-date'), false, 'no date picker in the management form');
+    assert.equal(clinicPage.includes('available_date: event.target.value'), false, 'form no longer writes specific dates');
+    assert.ok(clinicPage.includes('weekday: Number(scheduleForm.weekday)'), 'form submits a weekday template');
+    assert.ok(clinicPage.includes('Add Schedule') || clinicPage.includes('Add Weekly Schedule'), 'schedule form stays');
+    assert.ok(clinicPage.includes('Available Schedules'), 'schedule table stays');
+    assert.equal(clinicPage.includes('schedule-exceptions'), false, 'schedule exceptions removed from the page');
+    assert.equal(clinicPage.includes('Schedule exception'), false, 'schedule exception UI removed');
+    assert.ok(clinicPage.includes('/api/admin/schedules'), 'schedule API wiring stays');
+});
+
+test('all time displays use the shared 12-hour formatter; time inputs are en-US', async () => {
+    const util = await readFile(new URL('../src/utils/timeFormat.js', import.meta.url), 'utf8');
+    assert.ok(util.includes('formatTime12'));
+    assert.ok(util.includes('formatMinutes12'));
+    for (const rel of [
+        '../src/pages/student/BookAppointment.jsx',
+        '../src/pages/student/Calendar.jsx',
+        '../src/pages/student/Dashboard.jsx',
+        '../src/pages/student/Waitlist.jsx',
+        '../src/pages/student/Appointments.jsx',
+        '../src/pages/admin/DoctorCalendar.jsx',
+        '../src/pages/admin/ManageClinicAvailability.jsx'
+    ]) {
+        const page = await readFile(new URL(rel, import.meta.url), 'utf8');
+        assert.ok(page.includes("from '../../utils/timeFormat'") || page.includes('from "../../utils/timeFormat"'), `${rel} imports the shared 12-hour formatter`);
+    }
+});
+
+test('appointment type form omits advanced fields and keeps a compact single row', async () => {
+    const page = await readFile(new URL('../src/pages/admin/ManageAppointmentTypes.jsx', import.meta.url), 'utf8');
+    for (const removed of ['Required information fields (comma separated)', 'Allowed weekdays', 'Bookable within (days)', 'Allowed staff IDs (comma separated)', 'Scheduling restrictions (JSON)', 'scheduling_restrictions_text', 'required_information_text']) {
+        assert.equal(page.includes(removed), false, `form should not render ${removed}`);
+    }
+    assert.ok(page.includes('Requires staff approval'), 'approval control stays in the compact row');
+    assert.ok(page.includes('preservedSettings'), 'existing backend settings are round-tripped untouched on edit');
 });
 
 test('environment templates document every connector variable and secrets stay ignored', async () => {

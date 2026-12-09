@@ -1,13 +1,10 @@
 import { useContext, useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import { apiFetch } from '../services/api';
-import { Bell, HeartPulse, LogOut, Mail } from 'lucide-react';
+import TopNavigation from './TopNavigation';
 import './layout.css';
-import './StudentTopNav.css';
 import '../pages/student/Dashboard.css';
-
-const initials = (name) => String(name || '?').split(/\s+/).map(part => part.charAt(0)).slice(0, 2).join('').toUpperCase();
 
 export default function StudentLayout() {
     const { user, logout } = useContext(AuthContext);
@@ -32,45 +29,26 @@ export default function StudentLayout() {
     const isFindDoctors = location.pathname === '/student/appointments' && !isSchedule;
 
     return (
-        <div className="student-shell">
-            <nav className="student-topnav" aria-label="Student">
-                <button type="button" className="student-logo" aria-label="CCAR — Student Overview" onClick={() => navigate('/student/dashboard')}>
-                    <HeartPulse size={22} />
-                </button>
-                <NavLink
-                    to="/student/dashboard"
-                    className={({ isActive }) => `student-navlink${isActive ? ' student-navlink-active' : ''}`}
-                >Overview</NavLink>
-                <NavLink
-                    to="/student/appointments"
-                    className={`student-navlink${isFindDoctors ? ' student-navlink-active' : ''}`}
-                >Find Doctors</NavLink>
-                <NavLink
-                    to="/student/records"
-                    className={({ isActive }) => `student-navlink${isActive ? ' student-navlink-active' : ''}`}
-                >My Health Records</NavLink>
-                <NavLink
-                    to="/student/appointments?tab=schedule"
-                    className={`student-navlink${isSchedule ? ' student-navlink-active' : ''}`}
-                >My Appointments</NavLink>
-                <button type="button" className="student-iconbtn student-nav-push" aria-label="Messages" onClick={() => navigate('/student/notifications')}>
-                    <Mail size={18} />
-                </button>
-                <button type="button" className="student-iconbtn" aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'} onClick={() => navigate('/student/notifications')}>
-                    <Bell size={18} />
-                    {unreadCount > 0 && <span className="student-unread-dot">{unreadCount > 9 ? '9+' : unreadCount}</span>}
-                </button>
-                <button type="button" className="student-userchip" onClick={() => navigate('/student/profile')}>
-                    <span className="student-userchip-avatar">{initials(user?.name)}</span>
-                    <span className="student-userchip-text"><strong>{user?.name || 'Student'}</strong><small>Patient</small></span>
-                </button>
-                <button type="button" className="student-iconbtn" aria-label="Sign out" onClick={logout}>
-                    <LogOut size={18} />
-                </button>
-            </nav>
-
-            <main className="student-main">
-                <div className="student-page">
+        <div className="topnav-shell">
+            <TopNavigation
+                logoLabel="CCAR — Student Overview"
+                onLogo={() => navigate('/student/dashboard')}
+                items={[
+                    { label: 'Overview', to: '/student/dashboard' },
+                    { label: 'Find Doctors', to: '/student/appointments', active: isFindDoctors },
+                    { label: 'My Health Records', to: '/student/records' },
+                    { label: 'My Appointments', to: '/student/appointments?tab=schedule', active: isSchedule }
+                ]}
+                unreadCount={unreadCount}
+                onMessages={() => navigate('/student/notifications')}
+                onNotifications={() => navigate('/student/notifications')}
+                userName={user?.name}
+                userSubtitle="Patient"
+                onProfile={() => navigate('/student/profile')}
+                onLogout={logout}
+            />
+            <main className="topnav-main">
+                <div className="topnav-page">
                     <Outlet />
                 </div>
             </main>
