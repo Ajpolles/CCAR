@@ -29,7 +29,8 @@ export default function Register() {
             const data = await res.json();
             
             if (!res.ok) throw new Error(data.error);
-            navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+            const devCode = data.dev_verification_code ? `&dev_code=${encodeURIComponent(data.dev_verification_code)}` : '';
+            navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}${devCode}`);
         } catch (err) {
             setError(err.message);
         }

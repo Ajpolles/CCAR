@@ -56,7 +56,8 @@ export default function Profile() {
             const data = await response.json();
             if (!response.ok) throw new Error(data?.error || 'Could not save profile');
             if (data.verification_required) {
-                navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+                const devCode = data.dev_verification_code ? `&dev_code=${encodeURIComponent(data.dev_verification_code)}` : '';
+                navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}${devCode}`);
                 return;
             }
             setProfile(data);

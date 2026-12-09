@@ -2,8 +2,45 @@ import { apiFetch } from '../../services/api';
 import { useEffect, useState, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
-import { Calendar, FileText, CheckCircle, Clock, PlusSquare } from 'lucide-react';
+import { Calendar, FileText, CheckCircle, Clock, PlusSquare, XCircle } from 'lucide-react';
 import './Dashboard.css';
+
+const StatCard = ({ className = '', icon: Icon, title, value, detail }) => (
+    <article className={`stat-card-modern ${className}`.trim()}>
+        <div className="stat-card-heading">
+            <Icon size={18} aria-hidden="true" />
+            <span className="stat-title">{title}</span>
+        </div>
+        <div className="stat-value">{value}</div>
+        {detail && <div className="stat-detail">{detail}</div>}
+    </article>
+);
+
+const localDateString = date => [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0')
+].join('-');
+
+const formatAppointmentDate = value => {
+    const [year, month, day] = String(value || '').slice(0, 10).split('-').map(Number);
+    if (!year || !month || !day) return 'Date unavailable';
+    return new Date(year, month - 1, day).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+    });
+};
+
+const formatAppointmentTime = value => {
+    const [hours, minutes] = String(value || '').slice(0, 5).split(':').map(Number);
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes)) return 'Time unavailable';
+    return new Date(2000, 0, 1, hours, minutes).toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit'
+    });
+};
 
 export default function Dashboard() {
     const { user } = useContext(AuthContext);
@@ -65,77 +102,59 @@ export default function Dashboard() {
             {dashboardError && <p role="alert" style={{ color: '#b91c1c' }}>{dashboardError}</p>}
 
             <div className="stats-grid">
-                <div className="stat-card-modern"><div className="stat-icon-wrapper bg-green-light"><Calendar size={20} className="text-green" /></div><div className="stat-title">Total Appointments</div><div className="stat-value">{loading ? '—' : totalAppointments}</div></div>
-                <div className="stat-card-modern">
-                    <div className="stat-icon-wrapper bg-green-light">
-                        <Calendar size={20} className="text-green" />
+                <article className="stat-card-modern stat-card-large">
+                    <div className="stat-card-heading">
+                        <Calendar size={19} aria-hidden="true" />
+                        <span className="stat-title">Upcoming Appointment</span>
                     </div>
-                    <div className="stat-title">Upcoming Appointments</div>
-                    <div className="stat-value">{loading ? '—' : upcoming}</div>
-                </div>
-                <div className="stat-card-modern"><div className="stat-icon-wrapper bg-green-light"><CheckCircle size={20} className="text-green" /></div><div className="stat-title">Confirmed Appointments</div><div className="stat-value">{loading ? '—' : confirmed}</div></div>
-                <div className="stat-card-modern"><div className="stat-icon-wrapper bg-orange-light"><Clock size={20} className="text-orange" /></div><div className="stat-title">Pending Requests</div><div className="stat-value">{loading ? '—' : pending}</div></div>
-                <div className="stat-card-modern">
-                    <div className="stat-icon-wrapper bg-green-light">
-                        <FileText size={20} className="text-green" />
+                    <div className="upcoming-card-content">
+                        <div className="upcoming-count">
+                            <span className="stat-value">{loading ? '—' : upcoming}</span>
+                            <span>{upcoming === 1 ? 'appointment scheduled' : 'appointments scheduled'}</span>
+                        </div>
+                        <div className="upcoming-next">
+                            {upcomingAppt ? (
+                                <>
+                                    <span className="upcoming-next-label">
+                                        {localDateString(appointmentDate(upcomingAppt)) === localDateString(now) ? 'Today' : 'Next visit'}
+                                    </span>
+                                    <strong>{formatAppointmentDate(upcomingAppt.appointment_date)}</strong>
+                                    <span className="appointment-time">{formatAppointmentTime(upcomingAppt.appointment_time)}</span>
+                                    <span className={`status-badge ${String(upcomingAppt.status).toLowerCase() === 'confirmed' ? 'badge-confirmed' : 'badge-pending'}`}>
+                                        {String(upcomingAppt.status || 'pending').replace(/_/g, ' ')}
+                                    </span>
+                                </>
+                            ) : (
+                                <span className="upcoming-empty">{loading ? 'Loading your schedule…' : 'No upcoming appointments scheduled.'}</span>
+                            )}
+                        </div>
+                        <button className="view-all" onClick={() => navigate('/student/appointments')}>
+                            View appointments
+                        </button>
                     </div>
-                    <div className="stat-title">Medical Records</div>
-                    <div className="stat-value">{loading ? '—' : recordsCount}</div> 
-                </div>
-                <div className="stat-card-modern">
-                    <div className="stat-icon-wrapper bg-green-light">
-                        <CheckCircle size={20} className="text-green" />
-                    </div>
-                    <div className="stat-title">Completed Visits</div>
-                    <div className="stat-value">{loading ? '—' : completed}</div>
-                </div>
-                <div className="stat-card-modern"><div className="stat-icon-wrapper bg-orange-light"><Clock size={20} className="text-orange" /></div><div className="stat-title">Cancelled / Rejected</div><div className="stat-value">{loading ? '—' : cancelled}</div></div>
+                </article>
+
+                <StatCard className="stat-card-medium" icon={Calendar} title="Total" value={loading ? '—' : totalAppointments} detail="All appointments" />
+                <StatCard className="stat-card-medium" icon={CheckCircle} title="Confirmed" value={loading ? '—' : confirmed} detail="Scheduled visits" />
+                <StatCard className="stat-card-medium" icon={CheckCircle} title="Completed" value={loading ? '—' : completed} detail="Completed visits" />
+                <StatCard className="stat-card-small" icon={Clock} title="Pending" value={loading ? '—' : pending} />
+                <StatCard className="stat-card-small" icon={FileText} title="Medical Records" value={loading ? '—' : recordsCount} />
+                <StatCard className="stat-card-small" icon={XCircle} title="Cancelled / Rejected" value={loading ? '—' : cancelled} />
             </div>
 
             <div className="dashboard-sections">
                 <div className="section-card">
                     <div className="section-header">
-                        <h3><Calendar size={18} className="text-green"/> Upcoming Appointment</h3>
-                        <button className="view-all" onClick={() => navigate('/student/appointments')}>
-                            View All →
-                        </button>
-                    </div>
-                    <div className="table-responsive">
-                        <table className="clean-table">
-                            <thead>
-                                <tr>
-                                    <th>Date</th>
-                                    <th>Time</th>
-                                    <th>Reason</th>
-                                    <th>Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {upcomingAppt ? (
-                                    <tr>
-                                        <td>{new Date(upcomingAppt.appointment_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</td>
-                                        <td style={{ fontWeight: '600' }}>{upcomingAppt.appointment_time}</td>
-                                        <td>{upcomingAppt.reason}</td>
-                                        <td><span className={`status-badge ${String(upcomingAppt.status).toLowerCase() === 'confirmed' ? 'badge-confirmed' : 'badge-pending'}`}>{String(upcomingAppt.status || 'pending').replace(/_/g, ' ')}</span></td>
-                                    </tr>
-                                ) : (
-                                    <tr>
-                                        <td colSpan="4" className="empty-text">No upcoming appointments.</td>
-                                    </tr>
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-
-                <div className="section-card">
-                    <div className="section-header">
-                        <h3><PlusSquare size={18} className="text-green"/> Quick Actions</h3>
+                        <h3><PlusSquare size={18} aria-hidden="true" /> Quick Actions</h3>
                     </div>
                     <div className="quick-actions-list">
                         <button className="quick-action-btn" onClick={() => navigate('/student/book-appointment')}>
-                            <Calendar size={18} className="text-green" />
+                            <Calendar size={18} aria-hidden="true" />
                             Book New Appointment
+                        </button>
+                        <button className="quick-action-btn" onClick={() => navigate('/student/appointments')}>
+                            <FileText size={18} aria-hidden="true" />
+                            View My Appointments
                         </button>
                     </div>
                 </div>

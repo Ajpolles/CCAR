@@ -322,3 +322,139 @@
   .stats-grid { grid-template-columns: 1fr; }
   .table-responsive { margin-inline: -4px; }
 }
+
+/* Appointment overview hierarchy */
+.page-content .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 20px;
+}
+.page-content .stat-card-modern {
+    min-width: 0;
+    padding: 18px;
+    gap: 10px;
+    border: 1px solid var(--ccars-line);
+    border-radius: 12px;
+    background: var(--ccars-surface);
+    box-shadow: 0 2px 8px rgba(24, 50, 61, .035);
+}
+.page-content .stat-card-heading {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--ccars-brand);
+}
+.page-content .stat-card-heading .stat-title {
+    margin: 0;
+    color: var(--ccars-muted);
+    font-size: .82rem;
+    font-weight: 600;
+    letter-spacing: 0;
+}
+.page-content .stat-card-modern .stat-value {
+    color: var(--ccars-ink);
+    font-size: 2rem;
+    font-weight: 700;
+    line-height: 1.05;
+    font-variant-numeric: tabular-nums;
+}
+.page-content .stat-detail {
+    color: var(--ccars-muted);
+    font-size: .78rem;
+}
+.page-content .stat-card-large {
+    grid-column: 1 / -1;
+    padding: 20px 22px;
+}
+.page-content .stat-card-large .stat-card-heading .stat-title {
+    color: var(--ccars-ink);
+    font-size: .95rem;
+}
+.page-content .upcoming-card-content {
+    display: grid;
+    grid-template-columns: minmax(150px, .7fr) minmax(0, 2fr) auto;
+    align-items: center;
+    gap: 20px;
+}
+.page-content .upcoming-count {
+    display: flex;
+    align-items: baseline;
+    gap: 9px;
+    color: var(--ccars-muted);
+    font-size: .82rem;
+}
+.page-content .stat-card-large .stat-value {
+    color: var(--ccars-brand);
+    font-size: 2.7rem;
+    letter-spacing: -.04em;
+}
+.page-content .upcoming-next {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    min-width: 0;
+    padding-left: 18px;
+    border-left: 1px solid var(--ccars-line);
+    color: var(--ccars-ink);
+    font-size: .85rem;
+}
+.page-content .upcoming-next-label {
+    color: var(--ccars-muted);
+    font-size: .75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+}
+.page-content .upcoming-next strong,
+.page-content .appointment-time {
+    font-variant-numeric: tabular-nums;
+}
+.page-content .upcoming-next strong { font-weight: 600; }
+.page-content .upcoming-empty { color: var(--ccars-muted); }
+.page-content .stat-card-large .view-all {
+    justify-self: end;
+    min-height: 38px;
+    padding: 8px 12px;
+    border: 1px solid var(--ccars-line);
+    border-radius: 8px;
+    background: #fff;
+    color: var(--ccars-brand-strong);
+    font-weight: 600;
+    cursor: pointer;
+}
+.page-content .stat-card-large .view-all:hover {
+    border-color: var(--ccars-brand);
+    background: #f5f9f8;
+}
+.page-content .stat-card-medium { min-height: 142px; }
+.page-content .stat-card-medium .stat-value { font-size: 2.25rem; }
+.page-content .stat-card-small {
+    min-height: 104px;
+    padding: 15px 17px;
+    gap: 7px;
+}
+.page-content .stat-card-small .stat-value { font-size: 1.75rem; }
+.page-content .dashboard-sections { grid-template-columns: 1fr; }
+.page-content .section-header h3 svg,
+.page-content .quick-action-btn svg { color: var(--ccars-brand); flex: 0 0 auto; }
+.page-content .quick-action-btn { transition: background-color .15s ease, border-color .15s ease; }
+.page-content .quick-action-btn:hover { background: #f5f9f8; border-color: #b6d8d5; }
+
+@media (max-width: 760px) {
+    .page-content .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+    .page-content .stat-card-large { grid-column: 1 / -1; }
+    .page-content .upcoming-card-content { grid-template-columns: 1fr auto; gap: 14px; }
+    .page-content .upcoming-next { grid-column: 1 / -1; grid-row: 2; padding: 12px 0 0; border-top: 1px solid var(--ccars-line); border-left: 0; }
+    .page-content .stat-card-large .view-all { grid-column: 2; grid-row: 1; }
+    .page-content .stat-card-medium { min-height: 128px; }
+}
+@media (max-width: 420px) {
+    .page-content .stats-grid { grid-template-columns: 1fr; }
+    .page-content .stat-card-large { grid-column: auto; }
+    .page-content .upcoming-card-content { grid-template-columns: 1fr; }
+    .page-content .upcoming-next { grid-column: auto; grid-row: auto; }
+    .page-content .stat-card-large .view-all { grid-column: auto; grid-row: auto; justify-self: start; }
+    .page-content .stat-card-small { min-height: 96px; }
+}

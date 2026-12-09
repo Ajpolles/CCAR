@@ -4,6 +4,11 @@ import process from 'node:process';
 export const createOtpMailer = (env = process.env, createTransport = nodemailer.createTransport) => {
     let transporter;
     return async ({ to, code }) => {
+        if (env.OTP_DEV_MODE === 'true') {
+            console.info(`[OTP dev mode] Verification code for ${to}: ${code}`);
+            return { devCode: code };
+        }
+
         const host = env.SMTP_HOST?.trim();
         const user = env.SMTP_USER?.trim();
         const password = env.SMTP_PASSWORD;

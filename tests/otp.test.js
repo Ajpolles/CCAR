@@ -47,3 +47,17 @@ test('OTP mailer sends the code through configured TLS SMTP and fails closed wit
 
     await assert.rejects(createOtpMailer({})({ to: 'student@example.test', code: '004201' }), /not configured/);
 });
+
+test('OTP mailer has an explicit local development mode', async () => {
+    const messages = [];
+    const originalInfo = console.info;
+    console.info = message => messages.push(message);
+    try {
+        const mailer = createOtpMailer({ OTP_DEV_MODE: 'true' });
+        const delivery = await mailer({ to: 'student@example.test', code: '123456' });
+        assert.equal(delivery.devCode, '123456');
+        assert.match(messages[0], /123456/);
+    } finally {
+        console.info = originalInfo;
+    }
+});

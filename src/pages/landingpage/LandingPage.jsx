@@ -48,7 +48,8 @@ export default function CCARSLandingPage() {
       if (!res.ok) throw new Error(data.error);
       
       if (data.verification_required) {
-        navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+        const devCode = data.dev_verification_code ? `&dev_code=${encodeURIComponent(data.dev_verification_code)}` : '';
+        navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}${devCode}`);
         return;
       }
       login(data);
@@ -86,7 +87,8 @@ export default function CCARSLandingPage() {
       
       if (!res.ok) throw new Error(data.error);
       
-      navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+      const devCode = data.dev_verification_code ? `&dev_code=${encodeURIComponent(data.dev_verification_code)}` : '';
+      navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}${devCode}`);
     } catch (err) {
       setError(err.message);
     }

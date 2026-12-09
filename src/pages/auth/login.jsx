@@ -22,7 +22,10 @@ export default function Login() {
             const data = await res.json();
             
             if (!res.ok) throw new Error(data.error);
-            if (data.verification_required) navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}`);
+            if (data.verification_required) {
+                const devCode = data.dev_verification_code ? `&dev_code=${encodeURIComponent(data.dev_verification_code)}` : '';
+                navigate(`/verify-email?challenge_id=${encodeURIComponent(data.challenge_id)}${devCode}`);
+            }
             else login(data);
         } catch (err) {
             setError(err.message);

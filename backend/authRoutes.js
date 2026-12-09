@@ -20,7 +20,7 @@ const fullName = account => [account.first_name, account.last_name].filter(Boole
 
 const emailOtp = async (sendEmail, email, code) => {
     try {
-        await sendEmail({ to: email, code });
+        return await sendEmail({ to: email, code });
     } catch (cause) {
         const error = new Error('OTP email delivery failed', { cause });
         error.code = 'OTP_EMAIL_UNAVAILABLE';
@@ -74,8 +74,12 @@ export const issueOrReuseOtp = async (client, { userId, email, jwtSecret, sendEm
             [userId, challengeId, codeHash, OTP_TTL_MINUTES]
         );
     }
-    await emailOtp(sendEmail, email, code);
-    return { challenge_id: challengeId, email_sent: true };
+    const delivery = await emailOtp(sendEmail, email, code);
+    return {
+        challenge_id: challengeId,
+        email_sent: true,
+        dev_verification_code: delivery?.devCode || null
+    };
 };
 
 const toLoginResponse = (account, jwtSecret) => {
@@ -103,7 +107,8 @@ const toLoginResponse = (account, jwtSecret) => {
 
 const verificationRequired = (res, challenge) => res.json({
     verification_required: true,
-    challenge_id: challenge.challenge_id
+    challenge_id: challenge.challenge_id,
+    ...(challenge.dev_verification_code ? { dev_verification_code: challenge.dev_verification_code } : {})
 });
 
 export const createAuthRouter = ({ pool, jwtSecret, sendEmail = sendVerificationEmail }) => {
@@ -137,7 +142,12 @@ export const createAuthRouter = ({ pool, jwtSecret, sendEmail = sendVerification
                 [account.user_id, JSON.stringify({ student_number: student_number.trim() })]
             );
             await client.query('COMMIT');
-            return res.status(201).json({ message: 'Registration received. Verify your email to continue.', verification_required: true, challenge_id: challenge.challenge_id });
+            return res.status(201).json({
+                message: 'Registration received. Verify your email to continue.',
+                verification_required: true,
+                challenge_id: challenge.challenge_id,
+                ...(challenge.dev_verification_code ? { dev_verification_code: challenge.dev_verification_code } : {})
+            });
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
             if (error.code === '23505') return res.status(409).json({ error: 'Email or student number is already registered' });
@@ -266,7 +276,11 @@ export const createAuthRouter = ({ pool, jwtSecret, sendEmail = sendVerification
                 userId: rows[0].user_id, email: rows[0].email, jwtSecret, sendEmail, forceCooldownError: true
             });
             await client.query('COMMIT');
-            return res.json({ verification_required: true, challenge_id: challenge.challenge_id });
+            return res.json({
+                verification_required: true,
+                challenge_id: challenge.challenge_id,
+                ...(challenge.dev_verification_code ? { dev_verification_code: challenge.dev_verification_code } : {})
+            });
         } catch (error) {
             await client.query('ROLLBACK').catch(() => {});
             if (error.status) return res.status(error.status).json({ error: error.message });
