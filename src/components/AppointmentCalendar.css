@@ -206,8 +206,8 @@
 .cc-event-title { font-weight: 700; font-size: 0.78rem; overflow-wrap: anywhere; white-space: normal; }
 .cc-event-sub { color: #55628f; font-size: 0.68rem; overflow-wrap: anywhere; white-space: normal; }
 
-.cc-event--available { background: #def3e4; border-left-color: #3aa564; color: #1e4d31; }
-.cc-event--available .cc-event-sub { color: #3d7a56; }
+.cc-event--available { background: #e3eefc; border-left-color: #2f9df4; color: #0a2350; }
+.cc-event--available .cc-event-sub { color: #5b6b82; }
 .cc-event--selected { background: #c8d7fc; border-left-color: #2f54d8; }
 .cc-event--pending { background: #fdf0c9; border-left-color: #d9a50f; color: #5c4303; }
 .cc-event--pending .cc-event-sub { color: #8a6d1d; }

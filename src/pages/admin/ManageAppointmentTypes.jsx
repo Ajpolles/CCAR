@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
-import { BarChart3, CalendarDays, Clock, Eye, FileText, Pencil, Plus, Power, Search, Settings, Stethoscope, X } from 'lucide-react';
+import { CalendarDays, Clock, Eye, FileText, Pencil, Plus, Power, Search, Settings, Stethoscope, X } from 'lucide-react';
 import './AppointmentTypes.css';
 
 const initialForm = { name: '', description: '', duration_minutes: 30, capacity_per_slot: 1, requires_approval: true };
@@ -241,8 +241,7 @@ export default function ManageAppointmentTypes() {
                     <h2 className="at-section-title">Quick Actions</h2>
                     <div className="at-quick-grid">
                         <button type="button" className="at-quick-tile" onClick={() => navigate('/admin/appointments')}><CalendarDays size={24} /><span>View Appointments</span></button>
-                        <button type="button" className="at-quick-tile" onClick={() => navigate('/admin/reports')}><BarChart3 size={24} /><span>View Reports</span></button>
-                        <button type="button" className="at-quick-tile" onClick={() => navigate('/admin/clinic-availability')}><Settings size={24} /><span>Manage Settings</span></button>
+                        <button type="button" className="at-quick-tile" onClick={() => navigate('/admin/clinic-availability')}><Settings size={24} /><span>Clinic Availability</span></button>
                     </div>
                 </section>
                 <section className="at-card at-notes" aria-label="Notes">

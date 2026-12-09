@@ -63,7 +63,7 @@
 .ca-day-sub { font-size: 0.78rem; color: #8a93b8; margin-top: 2px; }
 
 .ca-status { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
-.ca-status-available { background: #def3e4; color: #177245; }
+.ca-status-available { background: #e3eefc; color: #0b4fd6; }
 .ca-status-unavailable { background: #eef1f6; color: #8a93b8; }
 
 .ca-actions { display: inline-flex; gap: 6px; }

@@ -1,13 +1,12 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Bell, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, HeartPulse, X } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
 import { formatTime12 } from '../../utils/timeFormat';
 import { canonicalSpecialty, suggestSpecialties } from '../../components/specialtyUtils';
 import BookAppointment from './BookAppointment';
 import StudentCalendarPage from './Calendar';
-import WaitlistSection from './Waitlist';
 import './Appointments.css';
 
 const initials = (name) => String(name || '?').split(/\s+/).map(part => part.charAt(0)).slice(0, 2).join('').toUpperCase();
@@ -17,7 +16,6 @@ const prettyDate = (dateKey) => new Date(`${dateKey}T00:00:00`).toLocaleDateStri
 export default function StudentAppointmentsPage() {
     const { user } = useContext(AuthContext);
     const [searchParams, setSearchParams] = useSearchParams();
-    const navigate = useNavigate();
     const chipsRef = useRef(null);
     const bookingDirtyRef = useRef(false);
     const [activeTab, setActiveTab] = useState(() => searchParams.get('tab') || 'find');
@@ -136,15 +134,6 @@ export default function StudentAppointmentsPage() {
         <div className="doc-page">
             <div className="doc-header">
                 <h1 className="doc-title">Book Appointment</h1>
-                <label className="doc-topsearch">
-                    <Search size={16} />
-                    <input aria-label="Search doctors or specialists" placeholder="Search doctors or specialist…" value={search} onChange={event => setSearch(event.target.value)} />
-                </label>
-                <button type="button" className="doc-iconbtn" aria-label="Notifications" onClick={() => navigate('/student/notifications')}><Bell size={18} /></button>
-                <button type="button" className="doc-userchip" onClick={() => navigate('/student/profile')}>
-                    <span className="doc-userchip-avatar">{initials(user?.name)}</span>
-                    <span className="doc-userchip-text"><strong>{user?.name || 'Student'}</strong><small>Patient</small></span>
-                </button>
             </div>
 
             <p className="doc-category-label">Category</p>
@@ -280,6 +269,7 @@ export default function StudentAppointmentsPage() {
                         onInputCapture={() => { bookingDirtyRef.current = true; }}
                     >
                         <div className="doc-modal-head">
+                            <span className="appt-details-logo" aria-hidden="true"><HeartPulse size={22} /></span>
                             <div>
                                 <h2 id="booking-modal-title" style={{ margin: 0, fontSize: '1.15rem' }}>Book an Appointment</h2>
                                 {selectedDoctor && <div className="doc-profile-spec">with {selectedDoctor.name} · {selectedDoctor.specialty}</div>}
@@ -287,7 +277,7 @@ export default function StudentAppointmentsPage() {
                             <button type="button" className="doc-iconbtn" onClick={closeBooking} aria-label="Close booking"><X size={18} /></button>
                         </div>
                         <div className="doc-modal-body">
-                            <BookAppointment />
+                            <BookAppointment embedded />
                         </div>
                     </div>
                 </div>
@@ -295,7 +285,6 @@ export default function StudentAppointmentsPage() {
             {activeTab === 'schedule' && (
                 <section aria-label="My schedule calendar">
                     <StudentCalendarPage />
-                    <WaitlistSection />
                 </section>
             )}
         </div>

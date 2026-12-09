@@ -137,7 +137,7 @@
 }
 /* CCARS shared application shell */
 .app-layout { background: var(--ccars-canvas); color: var(--ccars-ink); font-family: inherit; }
-.sidebar { flex: 0 0 252px; width: 252px; background: #15343e; color: #e8f2f3; }
+.sidebar { flex: 0 0 252px; width: 252px; background: #0a2350; color: #e8f2f3; }
 .sidebar-brand { padding: 24px 22px; border-color: rgba(255,255,255,.1); }
 .sidebar-brand h2 { color: #fff; font-size: 18px; letter-spacing: .04em; }
 .sidebar-nav { padding: 16px 12px; gap: 5px; }
@@ -192,7 +192,7 @@
 .page-content .section-card textarea:focus, .page-content .appointment-form input:focus, .page-content .appointment-form select:focus,
 .page-content .appointment-form textarea:focus, .page-content .form-group input:focus,
 .page-content .form-group select:focus, .page-content .form-group textarea:focus {
-    outline: 0; border-color: var(--ccars-brand); box-shadow: 0 0 0 3px rgba(17,124,120,.14);
+    outline: 0; border-color: var(--ccars-brand); box-shadow: 0 0 0 3px rgba(11,79,214,.14);
 }
 .page-content .appointment-form input[type="checkbox"], .page-content input[type="checkbox"] { width: 18px; height: 18px; min-height: 18px; accent-color: var(--ccars-brand); flex: 0 0 auto; }
 .page-content button:not([class]), .page-content .appointment-form button:not([class]), .page-content .section-card button:not([class]) {

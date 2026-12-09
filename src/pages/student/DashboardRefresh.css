@@ -90,6 +90,36 @@
 
 .dash-empty { color: #8a93b8; font-size: 0.9rem; margin: 0; }
 
+.dash-center-link { justify-self: center; }
+
+/* Reference polish: amber "checked in" pill, green completed, single alert box. */
+.dash-page .badge-checked_in { background: #fdf3d7; border-color: #e3c878; color: #8a6108; }
+.dash-page .badge-completed { background: #e2f4e8; border-color: #8fd0a5; color: #177245; }
+.dash-notif-alert {
+    display: flex; align-items: center; gap: 12px;
+    border: 1px solid #e3e9f2; background: #fbfcfe; border-radius: 14px;
+    padding: 12px 14px;
+}
+button.dash-notif-alert {
+    width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+button.dash-notif-alert:hover { background: #f0f6fe; }
+button.dash-notif-alert:focus-visible { outline: 2px solid #0b4fd6; outline-offset: 2px; }
+.dash-notif-alert .dash-list-sub {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.dash-new-badge {
+    flex: 0 0 auto;
+    padding: 3px 12px;
+    border-radius: 999px;
+    border: 1px solid #e3c878;
+    background: #fdf3d7;
+    color: #8a6108;
+    font-size: 0.75rem;
+    font-weight: 700;
+}
+
 @media (max-width: 1080px) {
     .dash-grid { grid-template-columns: 1fr 1fr; }
 }

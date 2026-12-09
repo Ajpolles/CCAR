@@ -2345,6 +2345,17 @@ app.patch(
             }
             const previousStatus = String(existing.rows[0].status).toLowerCase();
             const nextStatus = status.toLowerCase();
+            // Idempotent completion: finalizing a record already completes the
+            // appointment server-side, so a repeat "completed" request (e.g. the
+            // UI's follow-up PATCH after finalize) succeeds instead of 409ing.
+            if (previousStatus === 'completed' && nextStatus === 'completed') {
+                await client.query('ROLLBACK');
+                return res.json({ message: 'Appointment already completed', appointment: {
+                    id: existing.rows[0].id, status: existing.rows[0].status,
+                    appointment_date: existing.rows[0].appointment_date, appointment_time: existing.rows[0].appointment_time,
+                    updated_at: existing.rows[0].updated_at
+                } });
+            }
             if (!transitions[previousStatus]?.includes(nextStatus)) {
                 await client.query('ROLLBACK');
                 return res.status(409).json({ error: `Appointment cannot move from ${previousStatus} to ${nextStatus}` });
@@ -2427,6 +2438,21 @@ app.patch(
                     await client.query('ROLLBACK');
                     return res.status(409).json({ error: 'Record attendance and call the student from the waiting queue before starting consultation' });
                 }
+                // One active consultation per staff member (advisory-locked so
+                // concurrent requests cannot both pass the check).
+                const staffResult = await client.query('SELECT user_id FROM staff_schedules WHERE id=$1', [assignedScheduleId ?? existing.rows[0].schedule_id]);
+                const staffId = staffResult.rows[0]?.user_id;
+                if (staffId) {
+                    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`consultation:${staffId}`]);
+                    const active = await client.query(
+                        `SELECT 1 FROM appointments a JOIN staff_schedules ss ON ss.id=a.schedule_id
+                         WHERE ss.user_id=$1 AND a.status='in_consultation' AND a.id<>$2 LIMIT 1`,
+                        [staffId, existing.rows[0].id]);
+                    if (active.rows[0]) {
+                        await client.query('ROLLBACK');
+                        return res.status(409).json({ error: 'This staff member already has an active consultation. Complete it before starting another.' });
+                    }
+                }
             }
             if (nextStatus === 'completed') {
                 const record = await client.query("SELECT 1 FROM patient_records WHERE appointment_id=$1 AND record_status='finalized'", [existing.rows[0].id]);
@@ -2437,7 +2463,7 @@ app.patch(
             }
             const { rows } = await client.query(`UPDATE appointments SET status=$1, schedule_id=COALESCE(schedule_id, $3::int), updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING *`, [nextStatus, Number(req.params.id), assignedScheduleId]);
             if (nextStatus === 'in_consultation') {
-                const queue = await client.query("UPDATE clinic_waiting_queue SET status='in_consultation', assigned_staff_id=$1 WHERE appointment_id=$2 AND status='called' RETURNING id, status", [req.user.id, rows[0].id]);
+                const queue = await client.query("UPDATE clinic_waiting_queue SET status='in_consultation', assigned_staff_id=$1, called_at=CURRENT_TIMESTAMP WHERE appointment_id=$2 AND status='called' RETURNING id, status", [req.user.id, rows[0].id]);
                 await client.query(
                     `INSERT INTO clinic_waiting_queue_history (queue_entry_id, previous_status, new_status, actor_id, actor_role)
                      VALUES ($1, 'called', 'in_consultation', $2, $3)`, [queue.rows[0].id, req.user.id, req.user.role]

@@ -7,7 +7,7 @@ import { AuthContext } from '../../context/AuthContext';
 import { Calendar } from 'lucide-react';
 import './Dashboard.css';
 
-export default function BookAppointment() {
+export default function BookAppointment({ embedded = false } = {}) {
     const { user } = useContext(AuthContext);
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
@@ -429,23 +429,27 @@ export default function BookAppointment() {
     };
 
     return (
-        <div className="dashboard-container">
-            <div className="dashboard-header">
-                <h1>Book a Clinic Appointment</h1>
-                <p>Select your preferred date and time for a consultation.</p>
-            </div>
-
-            <div className="section-card form-card">
-                <div className="section-header" style={{ padding: '0 0 16px 0', borderBottom: 'none' }}>
-                    <h3><Calendar size={18} className="text-green"/> Appointment Form</h3>
+        <div className={embedded ? 'booking-embedded' : 'dashboard-container'}>
+            {!embedded && (
+                <div className="dashboard-header">
+                    <h1>Book a Clinic Appointment</h1>
+                    <p>Select your preferred date and time for a consultation.</p>
                 </div>
-                
+            )}
+
+            <div className={embedded ? undefined : 'section-card form-card'}>
+                {!embedded && (
+                    <div className="section-header" style={{ padding: '0 0 16px 0', borderBottom: 'none' }}>
+                        <h3><Calendar size={18} className="text-green"/> Appointment Form</h3>
+                    </div>
+                )}
+
                 {feedback.error && <div className="alert alert-error">{feedback.error}</div>}
                 {feedback.success && <div className="alert alert-success">{feedback.success}</div>}
                 
                 <form onSubmit={handleSubmit} className="appointment-form">
                     <p role="status"><strong>Booking steps:</strong> 1. Appointment type · 2. Date &amp; time · 3. Your details · 4. Review &amp; submit</p>
-                    <section className="section-card" aria-labelledby="student-booking-profile">
+                    <section className={embedded ? 'booking-subcard' : 'section-card'} aria-labelledby="student-booking-profile">
                         <h3 id="student-booking-profile">Your profile</h3>
                         <p>{studentProfile ? `${studentProfile.name} · ${studentProfile.student_number || 'Student number unavailable'}` : 'Loading your profile…'}</p>
                         {studentProfile && <p>{[studentProfile.course, studentProfile.year_level, studentProfile.section].filter(Boolean).join(' · ')}</p>}
@@ -507,7 +511,7 @@ export default function BookAppointment() {
                         {!loadingSlots && selectedSchedule && selectedAppointmentType && slots.length === 0 && <p role="status">There are no open slots for this appointment type and schedule.</p>}
                     </div>
 
-                    {noSlotsForDate && <section className="section-card" aria-label="Advance appointment request">
+                    {noSlotsForDate && <section className={embedded ? 'booking-subcard' : 'section-card'} aria-label="Advance appointment request">
                         <h3>Advance Appointment Request — Not Yet Confirmed</h3>
                         <p>No available schedules for this date. You can still request an appointment in advance.</p>
                         <label><input type="checkbox" checked={advanceRequested} onChange={event => setAdvanceRequested(event.target.checked)} /> Submit as an advance appointment request</label>
@@ -562,7 +566,7 @@ export default function BookAppointment() {
                         {supportingDocuments.length > 0 && <ul>{supportingDocuments.map(doc => <li key={doc.id}>{doc.file_name} — uploaded</li>)}</ul>}
                     </div>
 
-                    {reviewing && <section className="section-card" aria-labelledby="booking-review-title" style={{ maxHeight: '420px', overflowY: 'auto', overscrollBehavior: 'contain' }}>
+                    {reviewing && <section className={embedded ? 'booking-subcard' : 'section-card'} aria-labelledby="booking-review-title" style={{ maxHeight: '420px', overflowY: 'auto', overscrollBehavior: 'contain' }}>
                         <h3 id="booking-review-title">Review your appointment</h3>
                         <p>{studentProfile?.name} · {selectedAppointmentType?.name}</p>
                         {advanceRequested && <p><strong>Advance Appointment Request — Not Yet Confirmed</strong></p>}

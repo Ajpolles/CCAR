@@ -31,7 +31,7 @@
 }
 .pr-stat-value { font-size: 1.55rem; font-weight: 700; line-height: 1.1; color: #232946; }
 .pr-stat-label { font-size: 0.85rem; color: #6b7396; margin-top: 2px; }
-.pr-stat-sub { font-size: 0.75rem; color: #1e9e57; font-weight: 600; margin-top: 2px; }
+.pr-stat-sub { font-size: 0.75rem; color: #0b4fd6; font-weight: 600; margin-top: 2px; }
 
 .pr-toolbar {
     display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
@@ -80,7 +80,7 @@
     display: inline-flex; align-items: center; gap: 6px;
     border-radius: 999px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; white-space: nowrap;
 }
-.pr-status-active { background: #def3e4; color: #177245; }
+.pr-status-active { background: #e3eefc; color: #0b4fd6; }
 .pr-status-none { background: #eef1f6; color: #8a93b8; }
 .pr-icon-btn {
     width: 34px; height: 34px; border-radius: 10px;
@@ -119,11 +119,11 @@
     display: inline-flex; align-items: center; justify-content: center;
     background: #eef4fe; color: #2f9df4;
 }
-.pr-activity-icon-green { background: #def3e4; color: #1e9e57; }
+.pr-activity-icon-green { background: #e3eefc; color: #0b4fd6; }
 .pr-activity-icon-red { background: #fdeaea; color: #d13d3d; }
 .pr-activity-time { margin-left: auto; color: #8a93b8; font-size: 0.78rem; white-space: nowrap; }
 
-.pr-quick-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.pr-quick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .pr-quick-tile {
     display: grid; justify-items: center; gap: 8px; text-align: center;
     background: #f4f9fe; border: 1px solid #e6e8f0; border-radius: 16px;

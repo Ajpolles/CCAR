@@ -1,4 +1,5 @@
 import { apiFetch } from '../../services/api';
+import { formatStatusLabel } from '../../utils/statusLabel';
 import { useEffect, useState, useContext, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
@@ -201,8 +202,8 @@ export default function PatientRecords() {
 
     const statCards = [
         { label: 'Total Patients', value: stats.totalStudents, sub: `${stats.newThisMonth || 0} new this month`, icon: <Users size={24} />, bg: '#e8f1fe', color: '#2f54d8' },
-        { label: 'With Medical Records', value: stats.withRecords, sub: 'Patients with records on file', icon: <FileText size={24} />, bg: '#def3e4', color: '#1e9e57' },
-        { label: 'Completed Visits', value: completedVisits, sub: 'Completed appointments', icon: <CheckCircle size={24} />, bg: '#def3e4', color: '#1e9e57' },
+        { label: 'With Medical Records', value: stats.withRecords, sub: 'Patients with records on file', icon: <FileText size={24} />, bg: '#e3eefc', color: '#0b4fd6' },
+        { label: 'Completed Visits', value: completedVisits, sub: 'Completed appointments', icon: <CheckCircle size={24} />, bg: '#e3eefc', color: '#0b4fd6' },
         { label: 'Ongoing Treatment', value: ongoingCount, sub: 'Currently in consultation', icon: <HeartPulse size={24} />, bg: '#fdeeda', color: '#b45309' }
     ];
 
@@ -328,8 +329,7 @@ export default function PatientRecords() {
                     <div className="pr-quick-grid">
                         <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/appointments')}><CalendarDays size={24} /><span>Appointments</span></button>
                         <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/records')}><Users size={24} /><span>Patient Records</span></button>
-                        <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/reports')}><Activity size={24} /><span>View Reports</span></button>
-                        <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/clinic-availability')}><Settings size={24} /><span>Clinic Settings</span></button>
+                        <button type="button" className="pr-quick-tile" onClick={() => navigate('/admin/clinic-availability')}><Settings size={24} /><span>Clinic Availability</span></button>
                     </div>
                 </section>
             </div>
@@ -382,7 +382,7 @@ export default function PatientRecords() {
                                                 </td>
                                                 <td>
                                                     <span className={`status-badge badge-${(appt.status || 'unknown').toLowerCase()}`}>
-                                                        {appt.status}
+                                                        {formatStatusLabel(appt.status)}
                                                     </span>
                                                 </td>
                                             </tr>
