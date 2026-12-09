@@ -38,13 +38,22 @@ if (JWT_SECRET.trim().length < 32) {
     throw new Error('JWT_SECRET must be at least 32 characters; generate a long random secret (see backend/.env.example)');
 }
 
-const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173')
-    .split(',').map(origin => origin.trim()).filter(Boolean);
+
+const corsOrigins = (
+    process.env.CORS_ORIGIN ||
+    'http://localhost:5173,https://ccar-navy.vercel.app'
+)
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean);
+
 app.use(cors({
     origin: corsOrigins,
+    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
+
 
 app.use(express.json({ limit: '1mb' }));
 app.use((error, req, res, next) => {
