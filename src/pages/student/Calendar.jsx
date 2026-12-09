@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { X } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
+import { formatMinutes12, formatTime12 } from '../../utils/timeFormat';
 import AppointmentCalendar from '../../components/AppointmentCalendar';
 import { addDays, getMonday, toDateKey } from '../../components/calendarUtils';
 
@@ -30,7 +31,7 @@ export default function StudentCalendar() {
     const [busyAction, setBusyAction] = useState('');
     const [showReschedule, setShowReschedule] = useState(false);
     const [informationResponses, setInformationResponses] = useState({});
-    const [rescheduleForm, setRescheduleForm] = useState({ schedule_id: '', appointment_time: '', reason: '' });
+    const [rescheduleForm, setRescheduleForm] = useState({ schedule_id: '', appointment_date: '', appointment_time: '', reason: '' });
 
     useEffect(() => {
         let active = true;
@@ -155,28 +156,34 @@ export default function StudentCalendar() {
         // Available hourly blocks for the selected doctor (own appointments overlay individually below).
         for (const schedule of schedules) {
             if (selectedDoctorId !== null && schedule.user_id !== selectedDoctorId) continue;
-            const key = String(schedule.available_date).slice(0, 10);
-            if (!map.has(key)) continue;
+            // Legacy rows land on their one date; recurring weekly templates
+            // land on every visible date with a matching weekday.
+            const keys = schedule.is_recurring
+                ? weekKeys.filter(key => new Date(`${key}T00:00:00`).getDay() === Number(schedule.weekday))
+                : [String(schedule.available_date || '').slice(0, 10)];
             const start = parseMinutes(schedule.start_time);
             const end = parseMinutes(schedule.end_time);
-            consider(start); consider(Math.max(start, end - 30));
-            for (let t = start; t + 60 <= end; t += 60) {
-                map.get(key).push({
-                    key: `slot-${schedule.id}-${t}`,
-                    title: 'Available',
-                    timeLabel: `${formatTime(t)}–${formatTime(t + 60)}`,
-                    subtitle: `${schedule.admin_first_name || ''} ${schedule.admin_last_name || ''}`.trim(),
-                    startMinutes: t, durationMinutes: 60, state: 'available',
-                    onClick: () => navigate(`/student/appointments?schedule_id=${schedule.id}&date=${key}&time=${formatTime(t)}&tab=book`)
-                });
-            }
-            if (end > start && (end - start) % 60 !== 0) {
-                const t = end - 30;
-                if (t >= start) map.get(key).push({
-                    key: `slot-${schedule.id}-${t}`, title: 'Available', timeLabel: `${formatTime(t)}–${formatTime(end)}`,
-                    subtitle: '', startMinutes: t, durationMinutes: 30, state: 'available',
-                    onClick: () => navigate(`/student/appointments?schedule_id=${schedule.id}&date=${key}&time=${formatTime(t)}&tab=book`)
-                });
+            for (const key of keys) {
+                if (!map.has(key)) continue;
+                consider(start); consider(Math.max(start, end - 30));
+                for (let t = start; t + 60 <= end; t += 60) {
+                    map.get(key).push({
+                        key: `slot-${schedule.id}-${key}-${t}`,
+                        title: 'Available',
+                        timeLabel: `${formatMinutes12(t)}–${formatMinutes12(t + 60)}`,
+                        subtitle: `${schedule.admin_first_name || ''} ${schedule.admin_last_name || ''}`.trim(),
+                        startMinutes: t, durationMinutes: 60, state: 'available',
+                        onClick: () => navigate(`/student/appointments?schedule_id=${schedule.id}&date=${key}&time=${formatTime(t)}&tab=book`)
+                    });
+                }
+                if (end > start && (end - start) % 60 !== 0) {
+                    const t = end - 30;
+                    if (t >= start) map.get(key).push({
+                        key: `slot-${schedule.id}-${key}-${t}`, title: 'Available', timeLabel: `${formatMinutes12(t)}–${formatMinutes12(end)}`,
+                        subtitle: '', startMinutes: t, durationMinutes: 30, state: 'available',
+                        onClick: () => navigate(`/student/appointments?schedule_id=${schedule.id}&date=${key}&time=${formatTime(t)}&tab=book`)
+                    });
+                }
             }
         }
         // The student's own appointments (never anyone else's).
@@ -190,7 +197,7 @@ export default function StudentCalendar() {
             map.get(key).push({
                 key: `own-${appt.id}`,
                 title: appt.appointment_type_name || 'Clinic appointment',
-                timeLabel: `${formatTime(start)}–${formatTime(start + duration)}`,
+                timeLabel: `${formatMinutes12(start)}–${formatMinutes12(start + duration)}`,
                 subtitle: isAdvance ? `Advance request · ${appt.status}` : String(appt.status || ''),
                 startMinutes: start, durationMinutes: duration,
                 state: isAdvance ? 'advance' : (String(appt.status).toLowerCase() === 'pending' ? 'pending' : String(appt.status).toLowerCase()),
@@ -274,10 +281,12 @@ export default function StudentCalendar() {
         event.preventDefault();
         runAction('reschedule', async () => {
             const chosen = schedules.find(item => String(item.id) === rescheduleForm.schedule_id);
+            const requestedDate = chosen?.is_recurring ? rescheduleForm.appointment_date : String(chosen?.available_date || '').slice(0, 10);
+            if (!requestedDate) throw new Error('Choose a date for the weekly schedule.');
             const res = await apiFetch(`/api/appointments/${selectedAppt.id}/reschedule-requests`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({ ...rescheduleForm, appointment_date: String(chosen?.available_date || '').slice(0, 10) })
+                body: JSON.stringify({ schedule_id: rescheduleForm.schedule_id, appointment_time: rescheduleForm.appointment_time, reason: rescheduleForm.reason, appointment_date: requestedDate })
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(data.error || 'Could not submit the reschedule request.');
@@ -359,14 +368,14 @@ export default function StudentCalendar() {
                             <div><dt>Status</dt><dd>{String(selectedAppt.status || '').replace(/_/g, ' ')}{isAdvanceSelected ? ' — not yet confirmed' : ''}</dd></div>
                             <div><dt>Doctor / Staff</dt><dd>{`${selectedAppt.admin_first_name || ''} ${selectedAppt.admin_last_name || ''}`.trim() || 'Clinic staff to be assigned'}</dd></div>
                             <div><dt>Date</dt><dd>{String(selectedAppt.appointment_date).slice(0, 10)}</dd></div>
-                            <div><dt>Time</dt><dd>{formatTime(selectedStart)}–{formatTime(selectedStart + selectedDuration)}</dd></div>
+                            <div><dt>Time</dt><dd>{formatMinutes12(selectedStart)}–{formatMinutes12(selectedStart + selectedDuration)}</dd></div>
                             <div><dt>Reason</dt><dd>{selectedAppt.reason || '—'}</dd></div>
                             {extraFields.map(([key, value]) => (
                                 <div key={key}><dt>{key.replace(/_/g, ' ')}</dt><dd>{String(value)}</dd></div>
                             ))}
                             {isAdvanceSelected && <>
-                                {selectedAppt.additional_information.preferred_end_time && <div><dt>Preferred time range</dt><dd>{formatTime(selectedStart)}–{String(selectedAppt.additional_information.preferred_end_time).slice(0, 5)}</dd></div>}
-                                {selectedAppt.additional_information.alternative_date && <div><dt>Alternative preference</dt><dd>{selectedAppt.additional_information.alternative_date}{selectedAppt.additional_information.alternative_time ? ` at ${String(selectedAppt.additional_information.alternative_time).slice(0, 5)}` : ''}</dd></div>}
+                                {selectedAppt.additional_information.preferred_end_time && <div><dt>Preferred time range</dt><dd>{formatMinutes12(selectedStart)}–{formatTime12(selectedAppt.additional_information.preferred_end_time)}</dd></div>}
+                                {selectedAppt.additional_information.alternative_date && <div><dt>Alternative preference</dt><dd>{selectedAppt.additional_information.alternative_date}{selectedAppt.additional_information.alternative_time ? ` at ${formatTime12(selectedAppt.additional_information.alternative_time)}` : ''}</dd></div>}
                             </>}
                             <div><dt>Consent</dt><dd>{details?.consent?.acknowledged
                                 ? `Acknowledged (policy version ${details.consent.policy_version}${details.consent.has_signature ? ', signed' : ''})`
@@ -374,7 +383,7 @@ export default function StudentCalendar() {
                         </dl>
 
                         {status === 'pending' && <p className="cc-modal-note">This request is awaiting clinic staff review. It is not confirmed yet.</p>}
-                        {status === 'confirmed' && <p className="cc-modal-note">Confirmed for {String(selectedAppt.appointment_date).slice(0, 10)} at {formatTime(selectedStart)}.{selectedType?.description ? ` ${selectedType.description}` : ' Please arrive a few minutes early and bring any required documents.'}</p>}
+                        {status === 'confirmed' && <p className="cc-modal-note">Confirmed for {String(selectedAppt.appointment_date).slice(0, 10)} at {formatMinutes12(selectedStart)}.{selectedType?.description ? ` ${selectedType.description}` : ' Please arrive a few minutes early and bring any required documents.'}</p>}
                         {status === 'rejected' && <p className="cc-modal-error">This request was refused.{refusalEvent?.reason ? ` Reason: ${refusalEvent.reason}` : ''}</p>}
                         {status === 'cancelled' && <p className="cc-modal-note">This appointment was cancelled.{cancellationEvent?.reason ? ` Reason: ${cancellationEvent.reason}` : ''}</p>}
                         {['checked_in', 'late'].includes(String(details?.attendance?.status || '')) && <p className="cc-modal-note">You are checked in. Please wait for the clinic to call you.</p>}
@@ -392,7 +401,7 @@ export default function StudentCalendar() {
                         {pendingProposal && (
                             <div className="cc-modal-record">
                                 <strong>Clinic proposed another time</strong>
-                                <p>{String(pendingProposal.proposed_date).slice(0, 10)} at {String(pendingProposal.proposed_time).slice(0, 5)}{pendingProposal.message ? ` — ${pendingProposal.message}` : ''}</p>
+                                <p>{String(pendingProposal.proposed_date).slice(0, 10)} at {formatTime12(pendingProposal.proposed_time)}{pendingProposal.message ? ` — ${pendingProposal.message}` : ''}</p>
                                 <div className="cc-detail-actions">
                                     <button type="button" className="submit-btn" disabled={busyAction === `proposal-${pendingProposal.id}`} onClick={() => respondToProposal(pendingProposal.id, 'accepted')}>Accept proposed time</button>
                                     <button type="button" className="action-view-btn" disabled={busyAction === `proposal-${pendingProposal.id}`} onClick={() => respondToProposal(pendingProposal.id, 'rejected')}>Decline</button>
@@ -421,7 +430,7 @@ export default function StudentCalendar() {
                         {details?.rescheduleRequests?.filter(item => item.status === 'pending').map(item => (
                             <div key={item.id} className="cc-modal-record">
                                 <strong>Pending reschedule request</strong>
-                                <p style={{ margin: 0 }}>Requested: {String(item.requested_date).slice(0, 10)} at {String(item.requested_time).slice(0, 5)}{item.student_reason ? ` — ${item.student_reason}` : ''}</p>
+                                <p style={{ margin: 0 }}>Requested: {String(item.requested_date).slice(0, 10)} at {formatTime12(item.requested_time)}{item.student_reason ? ` — ${item.student_reason}` : ''}</p>
                                 <div className="cc-detail-actions">
                                     <button type="button" className="action-view-btn" disabled={busyAction === `withdraw-${item.id}`} onClick={() => withdrawRescheduleRequest(item.id)}>{busyAction === `withdraw-${item.id}` ? 'Withdrawing…' : 'Withdraw request'}</button>
                                 </div>
@@ -435,11 +444,16 @@ export default function StudentCalendar() {
                                 <label>Available clinic schedule
                                     <select required value={rescheduleForm.schedule_id} onChange={event => setRescheduleForm(current => ({ ...current, schedule_id: event.target.value }))}>
                                         <option value="">Choose a schedule</option>
-                                        {schedules.map(item => <option key={item.id} value={item.id}>{String(item.available_date).slice(0, 10)} · {String(item.start_time).slice(0, 5)}–{String(item.end_time).slice(0, 5)} · {item.admin_first_name} {item.admin_last_name}</option>)}
+                                        {schedules.map(item => <option key={item.id} value={item.id}>{item.is_recurring ? `${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(item.weekday)]}s (weekly)` : String(item.available_date).slice(0, 10)} · {formatTime12(item.start_time)}–{formatTime12(item.end_time)} · {item.admin_first_name} {item.admin_last_name}</option>)}
                                     </select>
                                 </label>
+                                {schedules.find(item => String(item.id) === rescheduleForm.schedule_id)?.is_recurring && (
+                                    <label>Preferred date
+                                        <input type="date" required value={rescheduleForm.appointment_date} onChange={event => setRescheduleForm(current => ({ ...current, appointment_date: event.target.value }))} />
+                                    </label>
+                                )}
                                 <label>Preferred time
-                                    <input type="time" required value={rescheduleForm.appointment_time} onChange={event => setRescheduleForm(current => ({ ...current, appointment_time: event.target.value }))} />
+                                    <input type="time" lang="en-US" required value={rescheduleForm.appointment_time} onChange={event => setRescheduleForm(current => ({ ...current, appointment_time: event.target.value }))} />
                                 </label>
                                 <label>Reason for your request
                                     <textarea required maxLength={1000} rows={3} value={rescheduleForm.reason} onChange={event => setRescheduleForm(current => ({ ...current, reason: event.target.value }))} />
@@ -455,7 +469,7 @@ export default function StudentCalendar() {
                                     <button type="button" className="submit-btn" disabled={busyAction === 'check-in'} onClick={checkIn}>{busyAction === 'check-in' ? 'Checking in…' : 'Check in'}</button>
                                 )}
                                 {['pending', 'confirmed'].includes(status) && (
-                                    <button type="button" className="action-view-btn" onClick={() => { setShowReschedule(true); setRescheduleForm({ schedule_id: '', appointment_time: '', reason: '' }); }}>Request reschedule</button>
+                                    <button type="button" className="action-view-btn" onClick={() => { setShowReschedule(true); setRescheduleForm({ schedule_id: '', appointment_date: '', appointment_time: '', reason: '' }); }}>Request reschedule</button>
                                 )}
                                 {['pending', 'confirmed'].includes(status) && (
                                     <button type="button" className="action-view-btn" disabled={busyAction === 'cancel'} onClick={cancelAppointment} style={{ background: '#fee2e2', color: '#dc2626', borderColor: '#fecaca' }}>{busyAction === 'cancel' ? 'Cancelling…' : 'Cancel appointment'}</button>
@@ -469,7 +483,7 @@ export default function StudentCalendar() {
                                 {details.history.map(item => (
                                     <p key={item.id} style={{ margin: '6px 0 0' }}>
                                         {item.previous_status ? `${String(item.previous_status).replace(/_/g, ' ')} → ` : ''}{String(item.new_status).replace(/_/g, ' ')}
-                                        {item.reason ? ` — ${item.reason}` : ''} <small>({item.created_at ? new Date(item.created_at).toLocaleString() : ''})</small>
+                                        {item.reason ? ` — ${item.reason}` : ''} <small>({item.created_at ? new Date(item.created_at).toLocaleString('en-US') : ''})</small>
                                     </p>
                                 ))}
                             </div>

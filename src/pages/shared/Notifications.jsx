@@ -76,7 +76,7 @@ export default function Notifications() {
                 {loading ? <p role="status" style={{ padding: 16 }}>Loading notifications…</p> : notifications.length === 0 ?
                     <p style={{ padding: 16 }}>No notifications yet.</p> : notifications.map(notification => <article key={notification.id} style={{ padding: 16, borderBottom: '1px solid #e2e8f0', background: notification.is_read ? '#fff' : '#f0f9ff' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'start' }}>
-                            <div><h2 style={{ fontSize: '1rem', margin: '0 0 6px' }}>{notification.title}</h2><p style={{ margin: '0 0 8px', whiteSpace: 'pre-wrap' }}>{notification.message}</p><time dateTime={notification.created_at}>{new Date(notification.created_at).toLocaleString()}</time></div>
+                            <div><h2 style={{ fontSize: '1rem', margin: '0 0 6px' }}>{notification.title}</h2><p style={{ margin: '0 0 8px', whiteSpace: 'pre-wrap' }}>{notification.message}</p><time dateTime={notification.created_at}>{new Date(notification.created_at).toLocaleString('en-US')}</time></div>
                             {!notification.is_read && <button type="button" onClick={() => markRead(notification)}>Mark as read</button>}
                         </div>
                     </article>)}

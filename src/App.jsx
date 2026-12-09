@@ -16,12 +16,10 @@ const DoctorCalendar = lazy(() => import('./pages/admin/DoctorCalendar'));
 const Records = lazy(() => import('./pages/student/Records'));
 const Profile = lazy(() => import('./pages/student/Profile'));
 const PatientRecords = lazy(() => import('./pages/admin/PatientRecords'));
-const ManageAppointments = lazy(() => import('./pages/admin/ManageAppointments'));
-const ManageSchedules = lazy(() => import('./pages/admin/ManageSchedules'));
 const ManageAppointmentTypes = lazy(() => import('./pages/admin/ManageAppointmentTypes'));
 const ManageClinicAvailability = lazy(() => import('./pages/admin/ManageClinicAvailability'));
 const WaitingQueue = lazy(() => import('./pages/admin/WaitingQueue'));
-const ManageFollowUps = lazy(() => import('./pages/admin/ManageFollowUps'));
+const StaffSettings = lazy(() => import('./pages/admin/StaffSettings'));
 const AppointmentReports = lazy(() => import('./pages/admin/AppointmentReports'));
 const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
 const AdminDashboard = lazy(() => import('./pages/admin/adminDashboard'));
@@ -107,16 +105,17 @@ function App() {
                     <Route element={<RoleProtectedRoute allowedRoles={['admin']} />}>
                         <Route element={<AdminLayout />}>
                             <Route path="/admin/dashboard" element={<AdminDashboard />} />
-                            <Route path="/admin/appointments" element={<ManageAppointments />} />
-                            <Route path="/admin/calendar" element={<DoctorCalendar />} />
+                            <Route path="/admin/appointments" element={<DoctorCalendar />} />
+                            <Route path="/admin/calendar" element={<Navigate to="/admin/appointments" replace />} />
                             <Route path="/admin/waiting-queue" element={<WaitingQueue />} />
-                            <Route path="/admin/follow-ups" element={<ManageFollowUps />} />
+                            <Route path="/admin/follow-ups" element={<Navigate to="/admin/appointments" replace />} />
                             <Route path="/admin/reports" element={<AppointmentReports />} />
                             <Route path="/admin/notifications" element={<Notifications />} />
-                            <Route path="/admin/schedules" element={<ManageSchedules />} />
+                            <Route path="/admin/schedules" element={<Navigate to="/admin/clinic-availability" replace />} />
                             <Route path="/admin/appointment-types" element={<ManageAppointmentTypes />} />
                             <Route path="/admin/clinic-availability" element={<ManageClinicAvailability />} />
                             <Route path="/admin/records" element={<PatientRecords />} />
+                            <Route path="/admin/settings" element={<StaffSettings />} />
                         </Route>
                     </Route>
 
@@ -124,6 +123,7 @@ function App() {
                     <Route element={<RoleProtectedRoute allowedRoles={['super_admin']} />}>
                         <Route path="/super-admin/dashboard" element={<SuperAdminDashboard />} />
                         <Route path="/super-admin/clinic-availability" element={<ManageClinicAvailability />} />
+                        <Route path="/super-admin/settings" element={<StaffSettings />} />
                     </Route>
 
                     <Route path="/unauthorized" element={<h1>403 - Access Denied</h1>} />

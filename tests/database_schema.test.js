@@ -74,7 +74,7 @@ test('fresh schema contains current CCAR consent, notification, and document str
         `SELECT table_name, column_name FROM information_schema.columns
          WHERE table_schema=current_schema()`
     );
-    assert.equal(columns.rowCount, 338, 'fresh schema should contain all 338 application columns after OTP removal');
+    assert.equal(columns.rowCount, 340, 'fresh schema should contain all 340 application columns after OTP removal and recurring schedules');
     const columnNames = new Set(columns.rows.map(row => `${row.table_name}.${row.column_name}`));
     for (const column of [
         'appointment_consent_policies.appointment_type_id',
@@ -85,7 +85,9 @@ test('fresh schema contains current CCAR consent, notification, and document str
         'appointment_consent_acknowledgments.policy_versions_snapshot',
         'appointment_consent_acknowledgments.required_documents_snapshot',
         'notification_email_outbox.notification_id',
-        'patient_documents.file_data'
+        'patient_documents.file_data',
+        'staff_schedules.weekday',
+        'staff_schedules.is_recurring'
     ]) assert.ok(columnNames.has(column), `missing column ${column}`);
 
     const indexes = await freshPool.query(

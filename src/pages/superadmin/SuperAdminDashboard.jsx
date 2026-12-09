@@ -22,7 +22,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveCo
 const chartColors = ['#3b82f6', '#10b981', '#8b5cf6', '#f59e0b', '#06b6d4', '#ef4444', '#64748b', '#ec4899'];
 const formatTimestamp = (value) => {
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? 'Time unavailable' : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? 'Time unavailable' : date.toLocaleString('en-US');
 };
 const readApiJson = async (response) => {
     if (!response.headers.get('content-type')?.includes('application/json')) {
@@ -402,6 +402,7 @@ export default function SuperAdminDashboard() {
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
                     <a href="/super-admin/clinic-availability" style={{ color: '#fff', textDecoration: 'underline' }}>Clinic policy and permissions</a>
+                    <a href="/super-admin/settings" style={{ color: '#fff', textDecoration: 'underline' }}>Settings</a>
                     <div style={{ textAlign: 'right', fontSize: '0.85rem' }}>
                         <div style={{ fontWeight: '600' }}>{user?.name || 'Super Administrator'}</div>
                         <div style={{ color: '#10b981' }}>Authorized Super Admin</div>

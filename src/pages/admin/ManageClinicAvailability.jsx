@@ -1,168 +1,142 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
-import { canonicalSpecialty } from '../../components/specialtyUtils';
+import { CalendarDays, CalendarPlus, Eye, Pencil, Power, X } from 'lucide-react';
+import { formatTime12 } from '../../utils/timeFormat';
+import './ClinicAvailability.css';
 
-const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const blankException = { kind: 'break', staff_id: 'self', start_date: '', end_date: '', all_day: false, start_time: '', end_time: '', reason: '' };
+const WEEKDAY_OPTIONS = [
+    { day: 1, label: 'Monday' }, { day: 2, label: 'Tuesday' }, { day: 3, label: 'Wednesday' },
+    { day: 4, label: 'Thursday' }, { day: 5, label: 'Friday' }, { day: 6, label: 'Saturday' }, { day: 0, label: 'Sunday' }
+];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const weekdayOfSchedule = (item) => item.is_recurring
+    ? Number(item.weekday)
+    : new Date(`${String(item.available_date).slice(0, 10)}T00:00:00`).getDay();
+const dayDisplayOrder = (weekday) => (Number(weekday) + 6) % 7;
 
 export default function ManageClinicAvailability() {
     const { user } = useContext(AuthContext);
-    const [hours, setHours] = useState([]);
-    const [exceptions, setExceptions] = useState([]);
-    const [exceptionForm, setExceptionForm] = useState(blankException);
     const [error, setError] = useState('');
     const [message, setMessage] = useState('');
+    const [saving, setSaving] = useState(false);
     const [affectedAppointments, setAffectedAppointments] = useState([]);
-    const [attendancePolicy, setAttendancePolicy] = useState({ self_checkin_enabled: false, timezone: '', opens_minutes_before: '', closes_minutes_after: '' });
     const [clinicalPermissions, setClinicalPermissions] = useState([]);
-    const [consentPolicy, setConsentPolicy] = useState({ version: 1, disclaimer_text: '', required_documents: [], require_signature: false });
-    const [professionDisclaimers, setProfessionDisclaimers] = useState([]);
-    const [professionDrafts, setProfessionDrafts] = useState({});
-    const [appointmentPolicy, setAppointmentPolicy] = useState({
-        pending_requests_reserve_capacity: true, pending_expiration_minutes: '',
-        max_active_appointments_per_student: '', student_cancellation_deadline_hours: '',
-        clinic_timezone: '', reminder_offsets_text: '', reason: ''
-    });
+    const [mySchedules, setMySchedules] = useState([]);
+    const [scheduleForm, setScheduleForm] = useState({ weekday: '1', start_time: '', end_time: '' });
+    const [editingScheduleId, setEditingScheduleId] = useState(null);
+    const [scheduleStatusFilter, setScheduleStatusFilter] = useState('all');
+    const [schedulePage, setSchedulePage] = useState(1);
+    const [viewSchedule, setViewSchedule] = useState(null);
+    const [now, setNow] = useState(() => Date.now());
+    const scheduleFormRef = useRef(null);
 
-    const load = useCallback(async () => {
-        const headers = { Authorization: `Bearer ${user?.token}` };
-        const [hoursResponse, exceptionResponse, attendanceResponse, clinicalResponse, policyResponse, consentResponse, professionResponse] = await Promise.all([
-            apiFetch('/api/admin/clinic-hours', { headers }),
-            apiFetch('/api/admin/schedule-exceptions', { headers }),
-            apiFetch('/api/admin/attendance-policy', { headers }),
-            user?.role === 'super_admin' ? apiFetch('/api/admin/clinical-permissions', { headers }) : Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })),
-            apiFetch('/api/admin/appointment-policy', { headers }),
-            apiFetch('/api/admin/appointment-consent', { headers }),
-            apiFetch('/api/admin/profession-disclaimers', { headers })
-        ]);
-        const [hoursData, exceptionData, attendanceData, clinicalData, policyData, consentData, professionData] = await Promise.all([hoursResponse.json(), exceptionResponse.json(), attendanceResponse.json(), clinicalResponse.json(), policyResponse.json(), consentResponse.json(), professionResponse.json().catch(() => [])]);
-        if (!hoursResponse.ok || !exceptionResponse.ok || !attendanceResponse.ok || !clinicalResponse.ok || !policyResponse.ok || !consentResponse.ok) throw new Error(hoursData.error || exceptionData.error || attendanceData.error || clinicalData.error || policyData.error || consentData.error || 'Could not load clinic availability.');
-        setHours(hoursData);
-        setExceptions(exceptionData);
-        setAttendancePolicy({ ...attendanceData, timezone: attendanceData.timezone || '',
-            opens_minutes_before: attendanceData.opens_minutes_before ?? '', closes_minutes_after: attendanceData.closes_minutes_after ?? '' });
-        setClinicalPermissions(clinicalData);
-        setAppointmentPolicy({ ...policyData,
-            pending_expiration_minutes: policyData.pending_expiration_minutes ?? '',
-            max_active_appointments_per_student: policyData.max_active_appointments_per_student ?? '',
-            student_cancellation_deadline_hours: policyData.student_cancellation_deadline_hours ?? '',
-            clinic_timezone: policyData.clinic_timezone || '', reminder_offsets_text: (policyData.reminder_offsets_minutes || []).join(', '), reason: '' });
-        setConsentPolicy({ ...consentData, documents_text: (consentData.required_documents || []).join('\n') });
-        if (professionResponse.ok && Array.isArray(professionData)) {
-            setProfessionDisclaimers(professionData);
-            setProfessionDrafts(Object.fromEntries(professionData.map(template => [template.profession_key, template.content])));
+    const currentUserId = user?.id || user?.user_id;
+    const loadMySchedules = async () => {
+        const res = await apiFetch('/api/admin/schedules', { headers: { Authorization: `Bearer ${user?.token}` } }).catch(() => null);
+        if (!res?.ok) return;
+        const data = await res.json().catch(() => []);
+        if (Array.isArray(data)) {
+            setMySchedules(data.filter(item => String(item.user_id) === String(currentUserId)));
         }
-    }, [user?.token, user?.role]);
-
-    const saveProfessionDisclaimer = async (professionKey) => {
-        setError('');
-        setMessage('');
-        try {
-            const response = await apiFetch(`/api/admin/profession-disclaimers/${encodeURIComponent(professionKey)}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({ content: professionDrafts[professionKey] || '' })
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(data.error || 'Could not save the profession disclaimer.');
-            setProfessionDisclaimers(items => items.map(item => item.profession_key === professionKey ? data : item));
-            setMessage(`${data.title} updated to version ${data.version}. Previously acknowledged appointments keep their original snapshot.`);
-        } catch (failure) { setError(failure.message); }
+    };
+    const load = async () => {
+        const headers = { Authorization: `Bearer ${user?.token}` };
+        const [clinicalResponse, schedulesResponse] = await Promise.all([
+            user?.role === 'super_admin' ? apiFetch('/api/admin/clinical-permissions', { headers }) : Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })),
+            apiFetch('/api/admin/schedules', { headers }).catch(() => null)
+        ]);
+        const [clinicalData, schedulesData] = await Promise.all([clinicalResponse.json(), schedulesResponse?.json().catch(() => [])]);
+        if (!clinicalResponse.ok) throw new Error(clinicalData.error || 'Could not load clinic availability.');
+        setClinicalPermissions(clinicalData);
+        if (schedulesResponse?.ok && Array.isArray(schedulesData)) {
+            setMySchedules(schedulesData.filter(item => String(item.user_id) === String(currentUserId)));
+        }
     };
 
     useEffect(() => {
-        let active = true;
-        Promise.resolve().then(load).catch(reason => { if (active) setError(reason.message); });
-        return () => { active = false; };
-    }, [load]);
+        const timer = setInterval(() => setNow(Date.now()), 60000);
+        return () => clearInterval(timer);
+    }, []);
 
-    const saveHours = async (weekday, event) => {
-        const form = new FormData(event.currentTarget);
-        const is_closed = form.get('is_closed') === 'on';
+    const submitSchedule = async (event) => {
+        event.preventDefault();
         setError('');
         setMessage('');
+        if (scheduleForm.weekday === '' || Number.isNaN(Number(scheduleForm.weekday))) {
+            setError('Choose a day of the week for your schedule.');
+            return;
+        }
+        if (!scheduleForm.start_time || !scheduleForm.end_time || scheduleForm.end_time <= scheduleForm.start_time) {
+            setError('End time must be later than start time.');
+            return;
+        }
+        setSaving(true);
         try {
-            const response = await apiFetch(`/api/admin/clinic-hours/${weekday}`, {
-                method: 'PUT',
+            const response = await apiFetch(editingScheduleId ? `/api/admin/schedules/${editingScheduleId}` : '/api/admin/schedules', {
+                method: editingScheduleId ? 'PUT' : 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({ open_time: form.get('open_time') || null, close_time: form.get('close_time') || null, is_closed })
+                body: JSON.stringify({ weekday: Number(scheduleForm.weekday), start_time: scheduleForm.start_time, end_time: scheduleForm.end_time })
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not save clinic hours.');
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'Could not save the schedule.');
             setAffectedAppointments(data.affected_appointments || []);
-            setMessage(data.affected_appointments?.length
-                ? `${days[weekday]} hours saved. ${data.affected_appointments.length} appointment${data.affected_appointments.length === 1 ? ' may' : 's may'} be affected; review the list below.`
-                : `${days[weekday]} hours saved. No current appointments fall outside them.`);
-            await load();
-        } catch (reason) { setError(reason.message); }
+            setScheduleForm({ weekday: '1', start_time: '', end_time: '' });
+            setEditingScheduleId(null);
+            setMessage(editingScheduleId ? 'Weekly schedule updated successfully.' : 'Weekly schedule added. Students can now book slots on matching dates every week.');
+            await loadMySchedules();
+        } catch (failure) { setError(failure.message); }
+        finally { setSaving(false); }
     };
 
-    const createException = async event => {
-        event.preventDefault();
+    const beginEditSchedule = (schedule) => {
+        setEditingScheduleId(schedule.id);
+        setViewSchedule(null);
+        setScheduleForm({
+            weekday: String(weekdayOfSchedule(schedule)),
+            start_time: String(schedule.start_time).slice(0, 5),
+            end_time: String(schedule.end_time).slice(0, 5)
+        });
         setError('');
         setMessage('');
-        try {
-            const body = {
-                ...exceptionForm,
-                staff_id: exceptionForm.staff_id === 'all' ? null : user.user_id,
-                end_date: exceptionForm.end_date || exceptionForm.start_date,
-                start_time: exceptionForm.all_day ? null : exceptionForm.start_time,
-                end_time: exceptionForm.all_day ? null : exceptionForm.end_time
-            };
-            delete body.all_day;
-            const response = await apiFetch('/api/admin/schedule-exceptions', {
-                method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` }, body: JSON.stringify(body)
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not add schedule exception.');
-            setExceptionForm(blankException);
-            setAffectedAppointments(data.affected_appointments || []);
-            setMessage(data.affected_appointments?.length
-                ? `Schedule exception saved. ${data.affected_appointments.length} appointment${data.affected_appointments.length === 1 ? ' may' : 's may'} be affected; review the list below.`
-                : 'Schedule exception saved. No current appointments overlap it.');
-            await load();
-        } catch (reason) { setError(reason.message); }
+        scheduleFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
 
-    const toggleException = async exception => {
-        setError('');
-        try {
-            const response = await apiFetch(`/api/admin/schedule-exceptions/${exception.id}`, {
-                method: 'PATCH', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({ is_active: !exception.is_active })
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not update schedule exception.');
-            await load();
-        } catch (reason) { setError(reason.message); }
-    };
-
-    const saveAttendancePolicy = async event => {
-        event.preventDefault();
+    const toggleScheduleAvailability = async (schedule) => {
+        if (schedule.is_available && !window.confirm('Disable this schedule? Students will no longer see these slots.')) return;
         setError('');
         setMessage('');
+        setSaving(true);
         try {
-            const response = await apiFetch('/api/admin/attendance-policy', {
-                method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({
-                    self_checkin_enabled: attendancePolicy.self_checkin_enabled,
-                    timezone: attendancePolicy.timezone,
-                    opens_minutes_before: attendancePolicy.opens_minutes_before === '' ? null : Number(attendancePolicy.opens_minutes_before),
-                    closes_minutes_after: attendancePolicy.closes_minutes_after === '' ? null : Number(attendancePolicy.closes_minutes_after)
-                })
+            const response = await apiFetch(`/api/admin/schedules/${schedule.id}/availability`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify({ is_available: !schedule.is_available })
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not save attendance policy.');
-            setAttendancePolicy({ ...data.policy, timezone: data.policy.timezone || '',
-                opens_minutes_before: data.policy.opens_minutes_before ?? '', closes_minutes_after: data.policy.closes_minutes_after ?? '' });
-            setMessage('Attendance policy saved and audited.');
-        } catch (reason) { setError(reason.message); }
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) {
+                setAffectedAppointments(data.affected_appointments || []);
+                throw new Error(data.error || 'Could not update schedule availability.');
+            }
+            setMessage(data.message || 'Schedule availability updated.');
+            await loadMySchedules();
+        } catch (failure) { setError(failure.message); }
+        finally { setSaving(false); }
     };
+
+    const loadRef = useRef(load);
+    useEffect(() => { loadRef.current = load; });
+
+    useEffect(() => {
+        let active = true;
+        Promise.resolve().then(() => loadRef.current()).catch(reason => { if (active) setError(reason.message); });
+        return () => { active = false; };
+    }, []);
 
     const saveClinicalPermissions = async staff => {
         setError('');
         setMessage('');
+        setSaving(true);
         try {
             const response = await apiFetch(`/api/admin/clinical-permissions/${staff.user_id}`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
@@ -173,56 +147,23 @@ export default function ManageClinicAvailability() {
             if (!response.ok) throw new Error(data.error || 'Could not save clinical permissions.');
             setMessage(`Clinical access updated for ${staff.first_name} ${staff.last_name}.`);
             await load();
-        } catch (reason) { setError(reason.message); }
+        } catch (reason) { setError(reason.message); } finally { setSaving(false); }
     };
 
-    const saveAppointmentPolicy = async event => {
-        event.preventDefault();
-        setError('');
-        setMessage('');
-        const offsets = appointmentPolicy.reminder_offsets_text.split(',').map(value => value.trim()).filter(Boolean).map(Number);
-        try {
-            const response = await apiFetch('/api/admin/appointment-policy', {
-                method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({
-                    pending_requests_reserve_capacity: appointmentPolicy.pending_requests_reserve_capacity,
-                    pending_expiration_minutes: appointmentPolicy.pending_expiration_minutes === '' ? null : Number(appointmentPolicy.pending_expiration_minutes),
-                    max_active_appointments_per_student: appointmentPolicy.max_active_appointments_per_student === '' ? null : Number(appointmentPolicy.max_active_appointments_per_student),
-                    student_cancellation_deadline_hours: appointmentPolicy.student_cancellation_deadline_hours === '' ? null : Number(appointmentPolicy.student_cancellation_deadline_hours),
-                    clinic_timezone: appointmentPolicy.clinic_timezone || null, reminder_offsets_minutes: offsets,
-                    reason: appointmentPolicy.reason
-                })
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not save appointment policy.');
-            setMessage('Appointment policy saved and audited.');
-            await load();
-        } catch (reason) { setError(reason.message); }
-    };
-
-    const saveConsentPolicy = async event => {
-        event.preventDefault();
-        setError('');
-        setMessage('');
-        const required_documents = consentPolicy.documents_text.split('\n').map(document => document.trim()).filter(Boolean);
-        try {
-            const response = await apiFetch('/api/admin/appointment-consent', {
-                method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({ disclaimer_text: consentPolicy.disclaimer_text, required_documents, require_signature: consentPolicy.require_signature })
-            });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Could not save appointment consent requirements.');
-            setConsentPolicy({ ...data, documents_text: (data.required_documents || []).join('\n') });
-            setMessage('Appointment disclaimer and consent requirements saved. New bookings will use version ' + data.version + '.');
-        } catch (reason) { setError(reason.message); }
-    };
-
-    const visibleProfessionTemplates = user?.role === 'super_admin'
-        ? professionDisclaimers
-        : professionDisclaimers.filter(template => template.profession_key === canonicalSpecialty(user?.position));
-
-    return <div className="dashboard-container">
-        <div className="dashboard-header"><h1>Clinic Availability</h1><p>Set weekly hours and record breaks, leave, closures, or other unavailable periods.</p></div>
+    return <div className="dashboard-container clinic-availability-page">
+        <div className="ca-header">
+            <div className="ca-title-row">
+                <div className="ca-title-icon"><CalendarDays size={26} /></div>
+                <div>
+                    <h1>Clinic Availability</h1>
+                    <p>Set and manage your available clinic schedules.</p>
+                </div>
+            </div>
+            <span className="staff-date-badge">
+                <CalendarDays size={16} />
+                {new Date(now).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })} · {new Date(now).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+            </span>
+        </div>
         {error && <p className="alert alert-error" role="alert">{error}</p>}
         {message && <p className="alert alert-success" role="status">{message}</p>}
         {affectedAppointments.length > 0 && <section className="section-card" aria-label="Appointments affected by schedule change">
@@ -233,57 +174,118 @@ export default function ManageClinicAvailability() {
                 <tbody>{affectedAppointments.map(appointment => <tr key={appointment.id}>
                     <td>{appointment.reference_number}</td>
                     <td>{[appointment.student_first_name, appointment.student_last_name].filter(Boolean).join(' ') || 'Student account unavailable'}</td>
-                    <td>{appointment.appointment_date}</td><td>{String(appointment.appointment_time).slice(0, 5)}</td><td>{appointment.status}</td>
+                    <td>{appointment.appointment_date}</td><td>{formatTime12(appointment.appointment_time)}</td><td>{appointment.status}</td>
                 </tr>)}</tbody>
             </table></div>
         </section>}
-        <section className="section-card"><h2>Weekly clinic hours</h2><p>Unconfigured weekdays do not restrict existing staff schedules.</p>
-            {days.map((day, weekday) => {
-                const current = hours.find(item => item.weekday === weekday) || {};
-                return <form key={`${day}-${current.updated_at || 'unconfigured'}`} onSubmit={event => { event.preventDefault(); saveHours(weekday, event); }} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 12, padding: '12px 0', borderBottom: '1px solid #e2e8f0' }}>
-                    <strong style={{ minWidth: 110 }}>{day}</strong>
-                    <label>Opens<input name="open_time" type="time" defaultValue={String(current.open_time || '').slice(0, 5)} disabled={current.is_closed} /></label>
-                    <label>Closes<input name="close_time" type="time" defaultValue={String(current.close_time || '').slice(0, 5)} disabled={current.is_closed} /></label>
-                    <label><input name="is_closed" type="checkbox" defaultChecked={current.is_closed || false} /> Closed</label>
-                    <button type="submit">Save</button>
-                </form>;
-            })}
-        </section>
-        <section className="section-card form-card"><h2>Student self check-in policy</h2>
-            <p>Self check-in stays off until the clinic approves a timezone and before/after window. Staff-assisted attendance recording remains available.</p>
-            <form className="appointment-form" onSubmit={saveAttendancePolicy}>
-                <label><input type="checkbox" checked={attendancePolicy.self_checkin_enabled} onChange={event => setAttendancePolicy(policy => ({ ...policy, self_checkin_enabled: event.target.checked }))} /> Enable student self check-in</label>
-                {attendancePolicy.self_checkin_enabled && <>
-                    <div className="form-group"><label htmlFor="attendance-timezone">Clinic timezone (IANA)</label><input id="attendance-timezone" value={attendancePolicy.timezone} onChange={event => setAttendancePolicy(policy => ({ ...policy, timezone: event.target.value }))} placeholder="e.g. Asia/Manila" required /></div>
-                    <div className="form-group"><label htmlFor="checkin-before">Opens before appointment (minutes)</label><input id="checkin-before" type="number" min="0" max="1440" value={attendancePolicy.opens_minutes_before} onChange={event => setAttendancePolicy(policy => ({ ...policy, opens_minutes_before: event.target.value }))} required /></div>
-                    <div className="form-group"><label htmlFor="checkin-after">Closes after appointment (minutes)</label><input id="checkin-after" type="number" min="0" max="1440" value={attendancePolicy.closes_minutes_after} onChange={event => setAttendancePolicy(policy => ({ ...policy, closes_minutes_after: event.target.value }))} required /></div>
-                </>}
-                <button type="submit">Save attendance policy</button>
+        <section className="ca-card" ref={scheduleFormRef} aria-label="Add schedule">
+            <h2 className="ca-section-title"><CalendarPlus size={20} /> {editingScheduleId ? 'Edit Weekly Schedule' : 'Add Weekly Schedule'}</h2>
+            <p style={{ margin: 0, color: '#6b7396', fontSize: '0.9rem' }}>Your weekly schedule repeats every week until you change or deactivate it. Students see slots on matching calendar dates automatically.</p>
+            <form className="ca-add-form" onSubmit={submitSchedule}>
+                <div className="ca-field">
+                    <label htmlFor="schedule-weekday">Day of Week</label>
+                    <select id="schedule-weekday" required value={scheduleForm.weekday} onChange={event => setScheduleForm(current => ({ ...current, weekday: event.target.value }))}>
+                        {WEEKDAY_OPTIONS.map(option => <option key={option.day} value={option.day}>{option.label}</option>)}
+                    </select>
+                </div>
+                <div className="ca-field">
+                    <label htmlFor="schedule-start">Start Time</label>
+                    <input id="schedule-start" type="time" lang="en-US" required value={scheduleForm.start_time} onChange={event => setScheduleForm(current => ({ ...current, start_time: event.target.value }))} />
+                </div>
+                <div className="ca-field">
+                    <label htmlFor="schedule-end">End Time</label>
+                    <input id="schedule-end" type="time" lang="en-US" required value={scheduleForm.end_time} onChange={event => setScheduleForm(current => ({ ...current, end_time: event.target.value }))} />
+                </div>
+                <button type="submit" className="ca-add-btn" disabled={saving}>
+                    <CalendarPlus size={18} /> {saving ? 'Saving…' : editingScheduleId ? 'Save Changes' : 'Add Schedule'}
+                </button>
+                {editingScheduleId && (
+                    <button type="button" className="ca-cancel-btn" disabled={saving} onClick={() => { setEditingScheduleId(null); setScheduleForm({ weekday: '1', start_time: '', end_time: '' }); }}><X size={16} /> Cancel edit</button>
+                )}
             </form>
         </section>
-        <section className="section-card form-card"><h2>Appointment disclaimer and consent</h2>
-            <p>Every new booking displays this version before confirmation. Previous acknowledgment snapshots remain attached to their appointments.</p>
-            <form className="appointment-form" onSubmit={saveConsentPolicy}>
-                <div className="form-group"><label htmlFor="appointment-disclaimer">Disclaimer</label><textarea id="appointment-disclaimer" value={consentPolicy.disclaimer_text} onChange={event => setConsentPolicy(policy => ({ ...policy, disclaimer_text: event.target.value }))} maxLength={10000} rows={6} required /></div>
-                <div className="form-group"><label htmlFor="appointment-required-documents">Required documents (one per line)</label><textarea id="appointment-required-documents" value={consentPolicy.documents_text || ''} onChange={event => setConsentPolicy(policy => ({ ...policy, documents_text: event.target.value }))} maxLength={4000} rows={4} placeholder="Student ID" /></div>
-                <label><input type="checkbox" checked={consentPolicy.require_signature} onChange={event => setConsentPolicy(policy => ({ ...policy, require_signature: event.target.checked }))} /> Require the student to type their full name as a signature</label>
-                <p>Current version: {consentPolicy.version}</p>
-                <button type="submit">Save disclaimer and documents</button>
-            </form>
+
+        <section className="ca-card" aria-label="My available schedules">
+            <div className="staff-panel-head">
+                <h2 className="ca-section-title"><CalendarDays size={20} /> Available Schedules</h2>
+                <select className="ca-filter-select" aria-label="Filter schedules by status" value={scheduleStatusFilter} onChange={event => { setScheduleStatusFilter(event.target.value); setSchedulePage(1); }}>
+                    <option value="all">All Schedules</option>
+                    <option value="available">Available</option>
+                    <option value="unavailable">Unavailable</option>
+                </select>
+            </div>
+            {(() => {
+                const filtered = mySchedules
+                    .filter(item => scheduleStatusFilter === 'all' || (scheduleStatusFilter === 'available' ? item.is_available : !item.is_available))
+                    .sort((a, b) => dayDisplayOrder(weekdayOfSchedule(a)) - dayDisplayOrder(weekdayOfSchedule(b)) || String(a.start_time).localeCompare(String(b.start_time)));
+                const totalPages = Math.max(1, Math.ceil(filtered.length / 5));
+                const safePage = Math.min(schedulePage, totalPages);
+                const pageRows = filtered.slice((safePage - 1) * 5, safePage * 5);
+                return <>
+                    <div className="ca-table-wrap">
+                        <table className="ca-table">
+                            <thead><tr><th>Day</th><th>Time Range</th><th>Status</th><th>Actions</th></tr></thead>
+                            <tbody>
+                                {pageRows.length === 0 ? <tr><td colSpan="4" className="pr-empty">No schedules found. Add your first weekly schedule above.</td></tr> : pageRows.map(item => (
+                                    <tr key={item.id}>
+                                        <td>
+                                            <span className="ca-date-cell"><CalendarDays size={15} />{DAY_NAMES[weekdayOfSchedule(item)]}</span>
+                                            <div className="ca-day-sub">{item.is_recurring ? 'Every week' : String(item.available_date).slice(0, 10)}</div>
+                                        </td>
+                                        <td>{formatTime12(item.start_time)} – {formatTime12(item.end_time)}</td>
+                                        <td>{item.is_available ? <span className="ca-status ca-status-available">● Active</span> : <span className="ca-status ca-status-unavailable">● Inactive</span>}</td>
+                                        <td>
+                                            <span className="ca-actions">
+                                                <button type="button" className="ca-icon-btn" aria-label={`View ${DAY_NAMES[weekdayOfSchedule(item)]} schedule`} title="View" onClick={() => setViewSchedule(item)}><Eye size={16} /></button>
+                                                <button type="button" className="ca-icon-btn" aria-label={`Edit ${DAY_NAMES[weekdayOfSchedule(item)]} schedule`} title="Edit" disabled={saving} onClick={() => beginEditSchedule(item)}><Pencil size={16} /></button>
+                                                <button type="button" className="ca-icon-btn ca-icon-btn-danger" aria-label={item.is_available ? `Deactivate ${DAY_NAMES[weekdayOfSchedule(item)]} schedule` : `Activate ${DAY_NAMES[weekdayOfSchedule(item)]} schedule`} title={item.is_available ? 'Deactivate (no slots)' : 'Activate (bookable)'} disabled={saving} onClick={() => toggleScheduleAvailability(item)}><Power size={16} /></button>
+                                            </span>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div className="ca-pagination">
+                        <span>Showing {filtered.length ? (safePage - 1) * 5 + 1 : 0}–{Math.min(safePage * 5, filtered.length)} of {filtered.length} schedules</span>
+                        <span className="ca-page-controls">
+                            <button type="button" className="ca-page-btn" aria-label="Previous page" disabled={safePage <= 1} onClick={() => setSchedulePage(p => Math.max(p - 1, 1))}>&lt;</button>
+                            {Array.from({ length: totalPages }, (_, i) => i + 1).slice(0, 7).map(page => (
+                                <button type="button" key={page} className={`ca-page-btn${page === safePage ? ' ca-page-btn-active' : ''}`} onClick={() => setSchedulePage(page)}>{page}</button>
+                            ))}
+                            {totalPages > 7 && <span>…</span>}
+                            <button type="button" className="ca-page-btn" aria-label="Next page" disabled={safePage >= totalPages} onClick={() => setSchedulePage(p => Math.min(p + 1, totalPages))}>&gt;</button>
+                        </span>
+                    </div>
+                </>;
+            })()}
         </section>
-        <section className="section-card form-card"><h2>Profession-specific disclaimers</h2>
-            <p>Shown in booking based on the selected doctor's profession (falling back to the general template). Saving creates a new version; earlier appointments keep the exact version they acknowledged.</p>
-            {visibleProfessionTemplates.length === 0 ? <p>{user?.role === 'super_admin' ? 'No profession disclaimer templates are configured yet.' : 'Your profession uses the general clinic disclaimer, which is managed by the Super Admin.'}</p> : visibleProfessionTemplates.map(template => (
-                <fieldset key={template.profession_key} style={{ margin: '14px 0', padding: 14, border: '1px solid #cbd5e1', borderRadius: 8 }}>
-                    <legend>{template.title} · {template.profession_key} · version {template.version}</legend>
-                    <div className="form-group"><label htmlFor={`profession-disclaimer-${template.profession_key}`}>Disclaimer content</label><textarea id={`profession-disclaimer-${template.profession_key}`} value={professionDrafts[template.profession_key] || ''} onChange={event => setProfessionDrafts(drafts => ({ ...drafts, [template.profession_key]: event.target.value }))} maxLength={10000} rows={5} required /></div>
-                    <button type="button" disabled={!(professionDrafts[template.profession_key] || '').trim()} onClick={() => saveProfessionDisclaimer(template.profession_key)}>Save new version</button>
-                </fieldset>
-            ))}
-        </section>
+
+        {viewSchedule && (
+            <div className="ca-modal-overlay" onClick={event => { if (event.target === event.currentTarget) setViewSchedule(null); }}>
+                <div className="ca-modal" role="dialog" aria-modal="true" aria-labelledby="view-schedule-title">
+                    <div className="ca-modal-head">
+                        <h2 id="view-schedule-title" style={{ margin: 0, fontSize: '1.15rem' }}>Schedule Details</h2>
+                        <button type="button" className="ca-modal-close" aria-label="Close schedule details" onClick={() => setViewSchedule(null)}><X size={18} /></button>
+                    </div>
+                    <dl className="ca-fields">
+                        <div><dt>Day</dt><dd>{DAY_NAMES[weekdayOfSchedule(viewSchedule)]}{viewSchedule.is_recurring ? '' : ` · ${String(viewSchedule.available_date).slice(0, 10)}`}</dd></div>
+                        <div><dt>Repeats</dt><dd>{viewSchedule.is_recurring ? 'Every week' : 'Specific date only'}</dd></div>
+                        <div><dt>Time</dt><dd>{formatTime12(viewSchedule.start_time)} – {formatTime12(viewSchedule.end_time)}</dd></div>
+                        <div><dt>Status</dt><dd>{viewSchedule.is_available ? 'Active' : 'Inactive'}</dd></div>
+                        <div><dt>Staff</dt><dd>{`${viewSchedule.admin_first_name || ''} ${viewSchedule.admin_last_name || ''}`.trim() || 'You'}</dd></div>
+                    </dl>
+                    <div className="ca-modal-actions">
+                        <button type="button" className="ca-add-btn" onClick={() => beginEditSchedule(viewSchedule)}>Edit Schedule</button>
+                        <button type="button" className="pr-btn-secondary" onClick={() => setViewSchedule(null)}>Close</button>
+                    </div>
+                </div>
+            </div>
+        )}
+
         {user?.role === 'super_admin' && <section className="section-card"><h2>Clinical record access</h2>
             <p>Administrative roles do not grant clinical access. Assign access only to staff authorized by clinic policy; every change is audited.</p>
-            {clinicalPermissions.length === 0 ? <p>No active clinic staff accounts.</p> : clinicalPermissions.map(staff => <fieldset key={staff.user_id} style={{ margin: '14px 0', padding: 14, border: '1px solid #cbd5e1', borderRadius: 8 }}>
+            {clinicalPermissions.length === 0 ? <p>No active clinic staff accounts.</p> : clinicalPermissions.map(staff => <fieldset key={staff.user_id} style={{ margin: '14px 0', padding: 14, border: '1px solid #e0e4f0', borderRadius: 12 }}>
                 <legend>{staff.first_name} {staff.last_name} {staff.position ? `· ${staff.position}` : ''}</legend>
                 {[
                     ['can_view_records', 'View clinical records'],
@@ -296,35 +298,9 @@ export default function ManageClinicAvailability() {
                     ...(key === 'can_document' && !event.target.checked ? { can_finalize: false } : {})
                 } : item))} /> {label}</label>)}
                 <label style={{ display: 'block', margin: '8px 0' }}>Reason for permission change<input maxLength={1000} value={staff.permission_reason || ''} onChange={event => setClinicalPermissions(items => items.map(item => item.user_id === staff.user_id ? { ...item, permission_reason: event.target.value } : item))} required /></label>
-                <button type="button" onClick={() => saveClinicalPermissions(staff)}>Save access</button>
-                <small style={{ display: 'block', marginTop: 6 }}>Last updated {staff.updated_at ? new Date(staff.updated_at).toLocaleString() : 'Never'}{staff.granted_by_first_name ? ` by ${staff.granted_by_first_name} ${staff.granted_by_last_name}` : ''}</small>
+                <button type="button" disabled={saving} onClick={() => saveClinicalPermissions(staff)}>Save access</button>
+                <small style={{ display: 'block', marginTop: 6 }}>Last updated {staff.updated_at ? new Date(staff.updated_at).toLocaleString('en-US') : 'Never'}{staff.granted_by_first_name ? ` by ${staff.granted_by_first_name} ${staff.granted_by_last_name}` : ''}</small>
             </fieldset>)}
         </section>}
-        <section className="section-card form-card"><h2>Appointment booking and reminder policy</h2>
-            <p>Pending requests reserve capacity by default, matching current booking checks. Optional limits, expiration, cancellation deadlines, and in-app reminders remain unset until the clinic approves them.</p>
-            <form className="appointment-form" onSubmit={saveAppointmentPolicy}>
-                <label><input type="checkbox" checked={appointmentPolicy.pending_requests_reserve_capacity} onChange={event => setAppointmentPolicy(policy => ({ ...policy, pending_requests_reserve_capacity: event.target.checked }))} /> Pending requests reserve slot capacity</label>
-                <div className="form-group"><label htmlFor="pending-expiration">Expire pending requests after minutes (blank disables)</label><input id="pending-expiration" type="number" min="5" max="43200" value={appointmentPolicy.pending_expiration_minutes} onChange={event => setAppointmentPolicy(policy => ({ ...policy, pending_expiration_minutes: event.target.value }))} /></div>
-                <div className="form-group"><label htmlFor="student-booking-limit">Maximum active appointments per student (blank disables)</label><input id="student-booking-limit" type="number" min="1" max="100" value={appointmentPolicy.max_active_appointments_per_student} onChange={event => setAppointmentPolicy(policy => ({ ...policy, max_active_appointments_per_student: event.target.value }))} /></div>
-                <div className="form-group"><label htmlFor="cancellation-deadline">Student cancellation deadline in hours (blank disables)</label><input id="cancellation-deadline" type="number" min="0" max="720" value={appointmentPolicy.student_cancellation_deadline_hours} onChange={event => setAppointmentPolicy(policy => ({ ...policy, student_cancellation_deadline_hours: event.target.value }))} /></div>
-                <div className="form-group"><label htmlFor="appointment-policy-timezone">Clinic timezone for cancellation and reminder rules</label><input id="appointment-policy-timezone" value={appointmentPolicy.clinic_timezone} onChange={event => setAppointmentPolicy(policy => ({ ...policy, clinic_timezone: event.target.value }))} placeholder="e.g. Asia/Manila" /></div>
-                <div className="form-group"><label htmlFor="reminder-offsets">In-app reminder offsets in minutes, comma separated (blank disables)</label><input id="reminder-offsets" value={appointmentPolicy.reminder_offsets_text} onChange={event => setAppointmentPolicy(policy => ({ ...policy, reminder_offsets_text: event.target.value }))} placeholder="e.g. 1440, 60" /></div>
-                <div className="form-group"><label htmlFor="appointment-policy-reason">Reason for policy change</label><input id="appointment-policy-reason" required maxLength={1000} value={appointmentPolicy.reason} onChange={event => setAppointmentPolicy(policy => ({ ...policy, reason: event.target.value }))} /></div>
-                <button type="submit">Save appointment policy</button>
-            </form>
-        </section>
-        <section className="section-card form-card"><h2>Schedule exception</h2>
-            <form className="appointment-form" onSubmit={createException}>
-                <div className="form-group"><label htmlFor="exception-kind">Type</label><select id="exception-kind" value={exceptionForm.kind} onChange={event => setExceptionForm({ ...exceptionForm, kind: event.target.value })}>{['break', 'leave', 'closure', 'unavailable'].map(kind => <option key={kind} value={kind}>{kind}</option>)}</select></div>
-                <div className="form-group"><label htmlFor="exception-scope">Applies to</label><select id="exception-scope" value={exceptionForm.staff_id} onChange={event => setExceptionForm({ ...exceptionForm, staff_id: event.target.value })}><option value="self">My schedule</option><option value="all">Entire clinic</option></select></div>
-                <div className="form-group"><label htmlFor="exception-start-date">Start date</label><input id="exception-start-date" type="date" required value={exceptionForm.start_date} onChange={event => setExceptionForm({ ...exceptionForm, start_date: event.target.value })} /></div>
-                <div className="form-group"><label htmlFor="exception-end-date">End date</label><input id="exception-end-date" type="date" min={exceptionForm.start_date} value={exceptionForm.end_date} onChange={event => setExceptionForm({ ...exceptionForm, end_date: event.target.value })} /></div>
-                <label><input type="checkbox" checked={exceptionForm.all_day} onChange={event => setExceptionForm({ ...exceptionForm, all_day: event.target.checked })} /> All day</label>
-                {!exceptionForm.all_day && <><div className="form-group"><label htmlFor="exception-start-time">From</label><input id="exception-start-time" type="time" required value={exceptionForm.start_time} onChange={event => setExceptionForm({ ...exceptionForm, start_time: event.target.value })} /></div><div className="form-group"><label htmlFor="exception-end-time">To</label><input id="exception-end-time" type="time" required value={exceptionForm.end_time} onChange={event => setExceptionForm({ ...exceptionForm, end_time: event.target.value })} /></div></>}
-                <div className="form-group"><label htmlFor="exception-reason">Reason</label><input id="exception-reason" required maxLength={500} value={exceptionForm.reason} onChange={event => setExceptionForm({ ...exceptionForm, reason: event.target.value })} /></div>
-                <button type="submit">Save exception</button>
-            </form>
-        </section>
-        <section className="section-card"><h2>Recorded exceptions</h2>{exceptions.length === 0 ? <p>No exceptions recorded.</p> : exceptions.map(exception => <article key={exception.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, padding: '12px 0', borderBottom: '1px solid #e2e8f0' }}><div><strong>{exception.kind}</strong> · {exception.start_date}{exception.end_date !== exception.start_date ? ` – ${exception.end_date}` : ''}<p>{exception.staff_id === null ? 'Entire clinic' : `${exception.staff_first_name || ''} ${exception.staff_last_name || ''}`}: {exception.reason}</p></div><button type="button" onClick={() => toggleException(exception)}>{exception.is_active ? 'Deactivate' : 'Reactivate'}</button></article>)}</section>
-    </div>;
+            </div>;
 }

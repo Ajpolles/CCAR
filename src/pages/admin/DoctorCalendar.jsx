@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Search, X } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
+import { formatMinutes12, formatTime12 } from '../../utils/timeFormat';
 import AppointmentCalendar from '../../components/AppointmentCalendar';
 import { addDays, getMonday, toDateKey } from '../../components/calendarUtils';
 
@@ -10,36 +11,279 @@ const parseMinutes = (value) => {
     const [hours, minutes] = String(value || '').slice(0, 5).split(':').map(Number);
     return (hours || 0) * 60 + (minutes || 0);
 };
-const formatTime = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+const formatTime = (minutes) => formatMinutes12(minutes);
 const initials = (name) => String(name || '?').split(/\s+/).map(part => part.charAt(0)).slice(0, 2).join('').toUpperCase();
 
 export default function DoctorCalendar() {
     const { user } = useContext(AuthContext);
     const navigate = useNavigate();
-    const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
+    const [searchParams] = useSearchParams();
+    const statusFilter = searchParams.get('status') || '';
+    const appointmentParam = searchParams.get('appointment') || '';
+    const [weekStart, setWeekStart] = useState(() => {
+        const carried = searchParams.get('date');
+        const parsed = carried && /^\d{4}-\d{2}-\d{2}$/.test(carried) ? new Date(`${carried}T00:00:00`) : null;
+        return parsed && !Number.isNaN(parsed.getTime()) ? getMonday(parsed) : getMonday(new Date());
+    });
+    const [students, setStudents] = useState([]);
     const [appointments, setAppointments] = useState([]);
     const [search, setSearch] = useState('');
-    const [selectedId, setSelectedId] = useState(null);
-    const [reason, setReason] = useState('');
-    const [busy, setBusy] = useState(false);
-    const [message, setMessage] = useState('');
+    const [selectedStudentId, setSelectedStudentId] = useState('all');
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [selectedAppt, setSelectedAppt] = useState(null);
+    const [details, setDetails] = useState(null);
+    const [detailsLoading, setDetailsLoading] = useState(false);
+    const [detailsError, setDetailsError] = useState('');
+    const [actionMessage, setActionMessage] = useState('');
+    const [busyAction, setBusyAction] = useState('');
+    const [refusalReason, setRefusalReason] = useState('');
+    const [cancelReason, setCancelReason] = useState('');
+    const [showPropose, setShowPropose] = useState(false);
+    const [showReschedule, setShowReschedule] = useState(false);
+    const [schedules, setSchedules] = useState([]);
+    const [proposalForm, setProposalForm] = useState({ schedule_id: '', date: '', time: '', message: '' });
+    const [rescheduleForm, setRescheduleForm] = useState({ appointment_date: '', appointment_time: '' });
+    const [advanceScheduleId, setAdvanceScheduleId] = useState('');
+    const [consultForm, setConsultForm] = useState({ diagnosis_notes: '', consultation_notes: '', instructions: '', follow_up_recommendation: '', finalize: false });
+    const consultDirtyRef = useRef(false);
 
-    const fetchAppointments = useCallback(async () => {
-        const res = await apiFetch('/api/admin/appointments', { headers: { Authorization: `Bearer ${user?.token}` } });
+    const headers = useCallback(() => ({ Authorization: `Bearer ${user?.token}` }), [user?.token]);
+
+    const loadStudents = useCallback(async () => {
+        const res = await apiFetch('/api/admin/my-students', { headers: headers() });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Could not load appointments.');
-        setAppointments(Array.isArray(data) ? data : []);
-    }, [user?.token]);
+        if (!res.ok) throw new Error(data.error || 'Could not load your assigned students.');
+        const rows = Array.isArray(data) ? data : [];
+        // One entry per student ID, regardless of appointment count.
+        setStudents([...new Map(rows.map(row => [row.id, row])).values()]);
+        setSelectedStudentId(current => (current === 'all' || rows.some(row => row.id === current) ? current : 'all'));
+    }, [headers]);
+
+    const loadStudentAppointments = useCallback(async (studentId) => {
+        if (!studentId) { setAppointments([]); return; }
+        const path = studentId === 'all' ? '/api/admin/my-appointments' : `/api/admin/my-students/${studentId}/appointments`;
+        const res = await apiFetch(path, { headers: headers() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not load this student\'s appointments.');
+        // Keep every distinct appointment; never collapse a student's
+        // multiple appointments into one.
+        setAppointments([...new Map((Array.isArray(data) ? data : []).map(row => [row.id, row])).values()]);
+    }, [headers]);
 
     useEffect(() => {
         let active = true;
         Promise.resolve().then(async () => {
-            try { await fetchAppointments(); }
+            try {
+                await loadStudents();
+                const schedulesRes = await apiFetch('/api/admin/schedules', { headers: headers() }).catch(() => null);
+                if (active && schedulesRes?.ok) {
+                    const data = await schedulesRes.json().catch(() => []);
+                    setSchedules((Array.isArray(data) ? data : []).filter(item => item.is_available));
+                }
+            } catch (err) {
+                if (active) setError(err.message || 'Could not load your assigned students.');
+            } finally {
+                if (active) setLoading(false);
+            }
+        });
+        return () => { active = false; };
+    }, [loadStudents, headers]);
+
+    useEffect(() => {
+        let active = true;
+        Promise.resolve().then(async () => {
+            try { await loadStudentAppointments(selectedStudentId); }
             catch (err) { if (active) setError(err.message || 'Could not load appointments.'); }
         });
         return () => { active = false; };
-    }, [fetchAppointments]);
+    }, [selectedStudentId, loadStudentAppointments]);
+
+    const loadDetails = useCallback(async (appointment) => {
+        const h = headers();
+        const [historyRes, documentsRes, consentRes, visitsRes] = await Promise.all([
+            apiFetch(`/api/admin/appointments/${appointment.id}/history`, { headers: h }),
+            apiFetch(`/api/admin/patient-records/${appointment.user_id}/documents`, { headers: h }),
+            apiFetch(`/api/admin/appointments/${appointment.id}/consent`, { headers: h }),
+            apiFetch(`/api/admin/patient-records/${appointment.user_id}/history`, { headers: h })
+        ]);
+        const read = async (res, fallback) => (res.ok ? res.json().catch(() => fallback) : fallback);
+        const [history, documents, consent, visits] = await Promise.all([
+            read(historyRes, []), read(documentsRes, []), read(consentRes, null), read(visitsRes, [])
+        ]);
+        return {
+            history: Array.isArray(history) ? history : [],
+            documents: Array.isArray(documents) ? documents : [],
+            consent,
+            visits: Array.isArray(visits) ? visits : []
+        };
+    }, [headers]);
+
+    const selectedAppointmentId = selectedAppt?.id || null;
+    const selectedAppointmentUserId = selectedAppt?.user_id || null;
+    const selectedAppointmentDate = selectedAppt ? String(selectedAppt.appointment_date).slice(0, 10) : '';
+    const selectedAppointmentTime = selectedAppt ? String(selectedAppt.appointment_time).slice(0, 5) : '';
+    useEffect(() => {
+        let active = true;
+        Promise.resolve().then(async () => {
+            if (!selectedAppointmentId) { if (active) setDetails(null); return; }
+            setDetailsLoading(true);
+            setDetailsError('');
+            setRefusalReason('');
+            setCancelReason('');
+            setShowPropose(false);
+            setShowReschedule(false);
+            setAdvanceScheduleId('');
+            consultDirtyRef.current = false;
+            setConsultForm({ diagnosis_notes: '', consultation_notes: '', instructions: '', follow_up_recommendation: '', finalize: false });
+            setProposalForm({ schedule_id: '', date: selectedAppointmentDate, time: selectedAppointmentTime, message: '' });
+            setRescheduleForm({ appointment_date: selectedAppointmentDate, appointment_time: selectedAppointmentTime });
+            try {
+                const data = await loadDetails({ id: selectedAppointmentId, user_id: selectedAppointmentUserId });
+                if (active) setDetails(data);
+            } catch (err) {
+                if (active) setDetailsError(err.message || 'Could not load appointment details.');
+            } finally {
+                if (active) setDetailsLoading(false);
+            }
+        });
+        return () => { active = false; };
+    }, [selectedAppointmentId, selectedAppointmentUserId, selectedAppointmentDate, selectedAppointmentTime, loadDetails]);
+
+    const closeModal = useCallback(() => {
+        if (consultDirtyRef.current && !window.confirm('Discard the unsaved consultation information?')) return;
+        consultDirtyRef.current = false;
+        setSelectedAppt(null);
+    }, []);
+
+    useEffect(() => {
+        if (!selectedAppt) return;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        const onKey = (event) => { if (event.key === 'Escape') closeModal(); };
+        window.addEventListener('keydown', onKey);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            window.removeEventListener('keydown', onKey);
+        };
+    }, [selectedAppt, closeModal]);
+
+    const runAction = async (label, action) => {
+        setBusyAction(label);
+        setDetailsError('');
+        setActionMessage('');
+        try {
+            const message = await action();
+            if (message) setActionMessage(message);
+            await loadStudentAppointments(selectedStudentId);
+            await loadStudents();
+            if (selectedAppt) {
+                const fresh = await loadDetails(selectedAppt);
+                setDetails(fresh);
+                setAppointments(current => current.map(item => item.id === selectedAppt.id ? { ...item, status: String(item.status) } : item));
+            }
+            return true;
+        } catch (err) {
+            setDetailsError(err.message || 'Something went wrong. Please try again.');
+            return false;
+        } finally {
+            setBusyAction('');
+        }
+    };
+
+    const patchStatus = (status, reason, scheduleId) => runAction(status, async () => {
+        const res = await apiFetch(`/api/admin/appointments/${selectedAppt.id}/status`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+            body: JSON.stringify({ status, ...(reason ? { reason } : {}), ...(scheduleId ? { schedule_id: scheduleId } : {}) })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not update the appointment.');
+        setSelectedAppt(current => (current ? { ...current, status, ...(scheduleId ? { schedule_id: Number(scheduleId) } : {}) } : current));
+        setRefusalReason('');
+        setCancelReason('');
+        if (status === 'confirmed') return 'Appointment accepted. The student has been notified.';
+        if (status === 'rejected') return 'Appointment refused with the recorded reason.';
+        if (status === 'cancelled') return 'Appointment cancelled with the recorded reason.';
+        if (status === 'in_consultation') return 'Consultation started.';
+        return 'Appointment updated.';
+    });
+
+    const checkIn = () => runAction('check-in', async () => {
+        const res = await apiFetch(`/api/admin/appointments/${selectedAppt.id}/attendance`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+            body: JSON.stringify({ status: 'checked_in' })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not record check-in.');
+        setSelectedAppt(current => (current ? { ...current, attendance_status: 'checked_in' } : current));
+        return 'Student checked in.';
+    });
+
+    const submitConsultation = (event) => {
+        event.preventDefault();
+        runAction('consult', async () => {
+            const res = await apiFetch('/api/admin/records', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify({
+                    user_id: selectedAppt.user_id,
+                    appointment_id: selectedAppt.id,
+                    visit_date: String(selectedAppt.appointment_date).slice(0, 10),
+                    chief_complaint: '', history_of_present_illness: '', relevant_medical_history: '', vital_signs: {},
+                    clinical_assessment: '', diagnosis: '', treatment: '', medication_information: '',
+                    ...consultForm
+                })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not save the consultation.');
+            consultDirtyRef.current = false;
+            if (consultForm.finalize) {
+                const done = await apiFetch(`/api/admin/appointments/${selectedAppt.id}/status`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                    body: JSON.stringify({ status: 'completed' })
+                });
+                const doneData = await done.json().catch(() => ({}));
+                if (!done.ok) throw new Error(doneData.error || 'Record saved, but the appointment could not be marked completed.');
+                setSelectedAppt(current => (current ? { ...current, status: 'completed' } : current));
+                return 'Consultation finalized and appointment completed.';
+            }
+            return 'Consultation draft saved.';
+        });
+    };
+
+    const submitProposal = (event) => {
+        event.preventDefault();
+        runAction('propose', async () => {
+            const res = await apiFetch(`/api/admin/appointments/${selectedAppt.id}/schedule-proposals`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify(proposalForm)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not propose the alternative schedule.');
+            setShowPropose(false);
+            return 'Alternative schedule proposed. The student has been notified to respond.';
+        });
+    };
+
+    const submitReschedule = (event) => {
+        event.preventDefault();
+        runAction('reschedule', async () => {
+            const res = await apiFetch(`/api/admin/appointments/${selectedAppt.id}/reschedule`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify(rescheduleForm)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not reschedule the appointment.');
+            setShowReschedule(false);
+            setSelectedAppt(current => (current ? { ...current, appointment_date: rescheduleForm.appointment_date, appointment_time: rescheduleForm.appointment_time } : current));
+            return 'Appointment rescheduled.';
+        });
+    };
 
     const weekKeys = useMemo(() => Array.from({ length: 7 }, (_, i) => toDateKey(addDays(weekStart, i))), [weekStart]);
 
@@ -47,7 +291,9 @@ export default function DoctorCalendar() {
         const map = new Map(weekKeys.map(key => [key, []]));
         let minHour = 8;
         let maxHour = 17;
-        for (const appt of appointments) {
+        const sourceAppointments = appointments.filter(appt =>
+            !statusFilter || String(appt.status || '').toLowerCase() === statusFilter.toLowerCase());
+        for (const appt of sourceAppointments) {
             const key = String(appt.appointment_date).slice(0, 10);
             if (!map.has(key)) continue;
             const start = parseMinutes(appt.appointment_time);
@@ -55,94 +301,65 @@ export default function DoctorCalendar() {
             minHour = Math.min(minHour, Math.floor(start / 60));
             maxHour = Math.max(maxHour, Math.ceil((start + duration) / 60));
             const urgent = appt.additional_information?.urgency === 'urgent';
-            const isAdvance = appt.additional_information?.request_kind === 'advance';
             map.get(key).push({
                 key: `appt-${appt.id}`,
                 title: appt.student_name || 'Student',
                 timeLabel: `${formatTime(start)}–${formatTime(start + duration)}`,
-                subtitle: [appt.appointment_type_name, isAdvance ? 'Advance request' : null, urgent ? 'URGENT' : null].filter(Boolean).join(' · '),
+                subtitle: [appt.appointment_type_name, String(appt.status || '').replace(/_/g, ' '),
+                    appt.schedule_id == null ? 'Unassigned' : (appt.assigned_staff_id && String(appt.assigned_staff_id) !== String(user?.id) ? `${appt.admin_first_name || ''} ${appt.admin_last_name || ''}`.trim() || null : null),
+                    urgent ? 'URGENT' : null].filter(Boolean).join(' · '),
                 startMinutes: start, durationMinutes: duration,
-                state: isAdvance ? 'advance' : String(appt.status || 'pending').toLowerCase(),
+                state: String(appt.status || 'pending').toLowerCase(),
                 urgent,
-                onClick: () => { setSelectedId(appt.id); setReason(''); setMessage(''); setError(''); }
+                onClick: () => setSelectedAppt(appt)
             });
         }
         return { eventsByDate: map, hourStart: Math.max(0, minHour), hourEnd: Math.min(24, Math.max(minHour + 4, maxHour)) };
-    }, [appointments, weekKeys]);
+    }, [appointments, weekKeys, user?.id, statusFilter]);
 
-    const visibleList = useMemo(() => {
-        const q = search.trim().toLowerCase();
-        return [...appointments]
-            .filter(appt => !q || `${appt.student_name} ${appt.school_id} ${appt.reason} ${appt.appointment_type_name}`.toLowerCase().includes(q))
-            .sort((a, b) => String(a.appointment_date).localeCompare(String(b.appointment_date)) || String(a.appointment_time).localeCompare(String(b.appointment_time)))
-            .slice(0, 40);
-    }, [appointments, search]);
+    // Deep link from the Staff Overview: ?appointment={id} opens that modal.
+    const openedAppointmentParam = useRef('');
+    useEffect(() => {
+        if (!appointmentParam || openedAppointmentParam.current === appointmentParam) return;
+        const found = appointments.find(item => String(item.id) === appointmentParam);
+        if (!found) return;
+        openedAppointmentParam.current = appointmentParam;
+        Promise.resolve().then(() => setSelectedAppt(found));
+    }, [appointmentParam, appointments]);
 
-    const selected = appointments.find(appt => appt.id === selectedId) || null;
+    const visibleStudents = students.filter(student =>
+        `${student.name} ${student.student_number || ''} ${student.course || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
 
-    const act = async (status, actionReason) => {
-        if (!selected) return;
-        setBusy(true); setMessage(''); setError('');
-        try {
-            const res = await apiFetch(`/api/admin/appointments/${selected.id}/status`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
-                body: JSON.stringify({ status, ...(actionReason ? { reason: actionReason } : {}) })
-            });
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data.error || 'Could not update the appointment.');
-            setMessage(`Appointment ${status === 'confirmed' ? 'accepted' : 'refused'}. The student has been notified.`);
-            setReason('');
-            await fetchAppointments();
-        } catch (err) {
-            setError(err.message || 'Could not update the appointment.');
-        } finally { setBusy(false); }
-    };
+    const status = String(selectedAppt?.status || '').toLowerCase();
+    const refusalEvent = [...(details?.history || [])].reverse().find(item => item.new_status === 'rejected');
+    const cancellationEvent = [...(details?.history || [])].reverse().find(item => item.new_status === 'cancelled');
 
     const leftPanel = (
         <div className="cc-panel">
             <div className="cc-search">
                 <Search size={16} />
-                <input aria-label="Search students or appointments" placeholder="Search students" value={search} onChange={event => setSearch(event.target.value)} />
+                <input aria-label="Search your assigned students" placeholder="Search students" value={search} onChange={event => setSearch(event.target.value)} />
             </div>
             {error && <p role="alert" style={{ color: '#b91c1c', padding: '0 10px' }}>{error}</p>}
-            {message && <p role="status" style={{ color: '#166534', padding: '0 10px' }}>{message}</p>}
-            {visibleList.length === 0 && !error && <p className="cc-empty">No appointments match your search.</p>}
-            {visibleList.map(appt => (
+            {loading && <p className="cc-empty" role="status">Loading your assigned students…</p>}
+            {!loading && visibleStudents.length === 0 && (
+                <p className="cc-empty">{students.length ? 'No students match your search.' : 'No students have appointments assigned to you yet. General appointment review remains available under Appointments.'}</p>
+            )}
+            {visibleStudents.map(student => (
                 <button
                     type="button"
-                    key={appt.id}
-                    className={`cc-person${appt.id === selectedId ? ' cc-person-selected' : ''}`}
-                    onClick={() => { setSelectedId(appt.id); setReason(''); setMessage(''); setError(''); }}
+                    key={student.id}
+                    className={`cc-person${student.id === selectedStudentId ? ' cc-person-selected' : ''}`}
+                    onClick={() => { setSelectedStudentId(current => (current === student.id ? 'all' : student.id)); setSelectedAppt(null); setError(''); }}
                 >
-                    <span className="cc-avatar">{initials(appt.student_name)}</span>
+                    <span className="cc-avatar">{initials(student.name)}</span>
                     <span>
-                        <span className="cc-person-name">{appt.student_name || 'Student'}{appt.additional_information?.urgency === 'urgent' ? ' · URGENT' : ''}</span>
+                        <span className="cc-person-name">{student.name}</span>
                         <br />
-                        <span className="cc-person-sub">{String(appt.appointment_date).slice(0, 10)} · {String(appt.appointment_time).slice(0, 5)} · {appt.appointment_type_name || 'Clinic appointment'}</span>
+                        <span className="cc-person-sub">{student.student_number || 'Student'}{student.next_date ? ` · Next: ${String(student.next_date).slice(0, 10)}` : ''} · {student.appointment_count} appt{student.appointment_count === 1 ? '' : 's'}{student.assigned_to_me_count > 0 ? ` · Assigned to you (${student.assigned_to_me_count})` : student.unassigned_count > 0 ? ` · Unassigned (${student.unassigned_count})` : student.other_assigned_count > 0 ? ` · Other staff (${student.other_assigned_count})` : ' · No appointments yet'}</span>
                     </span>
                 </button>
             ))}
-            {selected && (
-                <div className="cc-detail">
-                    <strong>{selected.student_name}</strong>
-                    <span>{selected.appointment_type_name || 'Clinic appointment'} · {String(selected.appointment_date).slice(0, 10)} at {String(selected.appointment_time).slice(0, 5)}</span>
-                    <span>Status: {String(selected.status || '').replace(/_/g, ' ')}{selected.additional_information?.request_kind === 'advance' ? ' · Advance request' : ''}</span>
-                    {selected.reason && <span>Reason: {selected.reason}</span>}
-                    <span>{selected.school_id || ''}{selected.course ? ` · ${selected.course}` : ''}</span>
-                    {String(selected.status).toLowerCase() === 'pending' && <>
-                        {selected.additional_information?.request_kind === 'advance' && <span>Advance request: assign a schedule from Appointments to accept directly, or propose an alternative there.</span>}
-                        <label htmlFor="doctor-calendar-refusal-reason">Refusal reason
-                            <textarea id="doctor-calendar-refusal-reason" value={reason} onChange={event => setReason(event.target.value)} maxLength={1000} rows={2} style={{ width: '100%', marginTop: 4 }} />
-                        </label>
-                        <div className="cc-detail-actions">
-                            <button type="button" className="submit-btn" disabled={busy || selected.additional_information?.request_kind === 'advance'} onClick={() => act('confirmed')}>{busy ? 'Saving…' : 'Accept'}</button>
-                            <button type="button" className="action-view-btn" disabled={busy || !reason.trim()} onClick={() => act('rejected', reason.trim())}>Refuse</button>
-                        </div>
-                    </>}
-                    <button type="button" className="action-view-btn" onClick={() => navigate('/admin/appointments')}>Open full review in Appointments</button>
-                </div>
-            )}
         </div>
     );
 
@@ -150,14 +367,16 @@ export default function DoctorCalendar() {
         <span className="cc-legend">
             <span><i className="cc-dot" style={{ background: '#f7e3ac' }} /> Pending</span>
             <span><i className="cc-dot" style={{ background: '#dbe7fd' }} /> Confirmed</span>
-            <span><i className="cc-dot" style={{ background: '#e9d4fa' }} /> Advance</span>
             <span><i className="cc-dot" style={{ background: '#f8b4b4' }} /> Urgent</span>
         </span>
     );
 
     return (
+        <>
         <AppointmentCalendar
-            title="Appointments"
+            title={selectedStudentId === 'all'
+                    ? 'Appointments — All Students'
+                    : `Appointments — ${students.find(item => item.id === selectedStudentId)?.name || 'Student'}`}
             weekStart={weekStart}
             onPrevWeek={() => setWeekStart(current => addDays(current, -7))}
             onNextWeek={() => setWeekStart(current => addDays(current, 7))}
@@ -167,5 +386,175 @@ export default function DoctorCalendar() {
             leftPanel={leftPanel}
             legend={legend}
         />
+        {selectedAppt && (
+            <div className="cc-modal-overlay" onClick={event => { if (event.target === event.currentTarget) closeModal(); }}>
+                <div className="cc-modal" role="dialog" aria-modal="true" aria-labelledby="doctor-appt-title">
+                    <div className="cc-modal-head">
+                        <h2 id="doctor-appt-title" style={{ margin: 0, fontSize: '1.1rem' }}>
+                            {selectedAppt.student_name || 'Student'} — {selectedAppt.appointment_type_name || 'Clinic appointment'}
+                        </h2>
+                        <button type="button" className="cc-navbtn" onClick={closeModal} aria-label="Close appointment details"><X size={18} /></button>
+                    </div>
+                    <div className="cc-modal-body">
+                        {actionMessage && <p role="status" className="cc-modal-success">{actionMessage}</p>}
+                        {detailsError && <p role="alert" className="cc-modal-error">{detailsError}</p>}
+                        {detailsLoading && <p role="status">Loading appointment details…</p>}
+                        <dl className="cc-fields">
+                            <div><dt>Reference</dt><dd>{selectedAppt.reference_number || '—'}</dd></div>
+                            <div><dt>Status</dt><dd>{String(selectedAppt.status || '').replace(/_/g, ' ')}</dd></div>
+                            <div><dt>Student</dt><dd>{selectedAppt.student_name || '—'} · {selectedAppt.student_number || ''}{selectedAppt.course ? ` · ${selectedAppt.course}` : ''}</dd></div>
+                            <div><dt>Assigned staff</dt><dd>{selectedAppt.schedule_id == null ? 'Unassigned' : `${selectedAppt.admin_first_name || ''} ${selectedAppt.admin_last_name || ''}`.trim() || 'Clinic staff'}{selectedAppt.admin_position ? ` · ${selectedAppt.admin_position}` : ''}</dd></div>
+                            <div><dt>Date &amp; time</dt><dd>{String(selectedAppt.appointment_date).slice(0, 10)} · {formatTime12(selectedAppt.appointment_time)}</dd></div>
+                            <div><dt>Reason</dt><dd>{selectedAppt.reason || '—'}</dd></div>
+                            {selectedAppt.additional_information?.urgency === 'urgent' && <div><dt>Urgency</dt><dd>Urgent concern</dd></div>}
+                            {selectedAppt.additional_information?.request_kind === 'advance' && <>
+                                <div><dt>Request type</dt><dd>Advance request — not yet confirmed</dd></div>
+                                {selectedAppt.additional_information.preferred_end_time && <div><dt>Preferred time range</dt><dd>{formatTime12(selectedAppt.appointment_time)}–{formatTime12(selectedAppt.additional_information.preferred_end_time)}</dd></div>}
+                                {selectedAppt.additional_information.alternative_date && <div><dt>Alternative preference</dt><dd>{selectedAppt.additional_information.alternative_date}{selectedAppt.additional_information.alternative_time ? ` at ${formatTime12(selectedAppt.additional_information.alternative_time)}` : ''}</dd></div>}
+                            </>}
+                            <div><dt>Consent</dt><dd>{details?.consent?.acknowledged ? `Acknowledged (policy version ${details.consent.policy_version})` : 'No consent acknowledgment recorded.'}</dd></div>
+                        </dl>
+
+                        {status === 'rejected' && <p className="cc-modal-error">This request was refused.{refusalEvent?.reason ? ` Reason: ${refusalEvent.reason}` : ''}</p>}
+                        {status === 'cancelled' && <p className="cc-modal-note">This appointment was cancelled.{cancellationEvent?.reason ? ` Reason: ${cancellationEvent.reason}` : ''}</p>}
+
+                        {details?.history?.length > 0 && (
+                            <div className="cc-modal-record">
+                                <strong>Appointment history</strong>
+                                {details.history.map(item => (
+                                    <p key={item.id} style={{ margin: '6px 0 0' }}>
+                                        {item.previous_status ? `${String(item.previous_status).replace(/_/g, ' ')} → ` : ''}{String(item.new_status).replace(/_/g, ' ')}
+                                        {item.reason ? ` — ${item.reason}` : ''} <small>({item.created_at ? new Date(item.created_at).toLocaleString('en-US') : ''})</small>
+                                    </p>
+                                ))}
+                            </div>
+                        )}
+
+                        {details?.visits?.length > 0 && (
+                            <div className="cc-modal-record">
+                                <strong>Previous consultations</strong>
+                                {details.visits.slice(0, 5).map((item, index) => (
+                                    <p key={`${item.id}-${index}`} style={{ margin: '6px 0 0' }}>
+                                        {String(item.appointment_date).slice(0, 10)} · {String(item.status || '').replace(/_/g, ' ')}
+                                        {item.diagnosis_notes ? ` — ${item.diagnosis_notes}` : ''}
+                                    </p>
+                                ))}
+                            </div>
+                        )}
+
+                        {details?.documents?.length > 0 && (
+                            <div className="cc-modal-record">
+                                <strong>Supporting documents</strong>
+                                {details.documents.map(doc => (
+                                    <p key={doc.id} style={{ margin: '6px 0 0' }}>{doc.file_name} · {String(doc.uploaded_at || '').slice(0, 10)}</p>
+                                ))}
+                            </div>
+                        )}
+
+                        {status === 'pending' && selectedAppt.additional_information?.request_kind === 'advance' && (
+                            <div className="cc-modal-record">
+                                <strong>Advance request — assign a clinic schedule to accept</strong>
+                                <label>Clinic schedule on the preferred date
+                                    <select value={advanceScheduleId} onChange={event => setAdvanceScheduleId(event.target.value)}>
+                                        <option value="">Choose a schedule</option>
+                                        {schedules.filter(item => item.is_recurring ? Number(item.weekday) === new Date(`${String(selectedAppt.appointment_date).slice(0, 10)}T00:00:00`).getDay() : String(item.available_date).slice(0, 10) === String(selectedAppt.appointment_date).slice(0, 10)).map(item => (
+                                            <option key={item.id} value={item.id}>{formatTime12(item.start_time)}–{formatTime12(item.end_time)} · {item.admin_first_name} {item.admin_last_name}</option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <p style={{ margin: 0 }}>No matching schedule yet? Use “Propose alternative” below instead of accepting directly.</p>
+                            </div>
+                        )}
+
+                        {status === 'pending' && (
+                            <div className="cc-modal-record">
+                                <strong>Refuse this request</strong>
+                                <label htmlFor="doctor-refusal-reason">Reason (required, shown to the student)
+                                    <textarea id="doctor-refusal-reason" value={refusalReason} onChange={event => setRefusalReason(event.target.value)} maxLength={1000} rows={3} required />
+                                </label>
+                            </div>
+                        )}
+
+                        {showPropose ? (
+                            <form className="cc-modal-record" onSubmit={submitProposal}>
+                                <strong>Propose an alternative schedule</strong>
+                                <label>Clinic schedule
+                                    <select required value={proposalForm.schedule_id} onChange={event => setProposalForm(current => ({ ...current, schedule_id: event.target.value }))}>
+                                        <option value="">Choose a schedule</option>
+                                        {schedules.map(item => <option key={item.id} value={item.id}>{item.is_recurring ? `${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(item.weekday)]}s (weekly)` : String(item.available_date).slice(0, 10)} · {formatTime12(item.start_time)}–{formatTime12(item.end_time)} · {item.admin_first_name} {item.admin_last_name}</option>)}
+                                    </select>
+                                </label>
+                                <label>Proposed date
+                                    <input type="date" required value={proposalForm.date} onChange={event => setProposalForm(current => ({ ...current, date: event.target.value }))} />
+                                </label>
+                                <label>Proposed time
+                                    <input type="time" lang="en-US" required value={proposalForm.time} onChange={event => setProposalForm(current => ({ ...current, time: event.target.value }))} />
+                                </label>
+                                <label>Message to the student (optional)
+                                    <textarea maxLength={1000} rows={2} value={proposalForm.message} onChange={event => setProposalForm(current => ({ ...current, message: event.target.value }))} />
+                                </label>
+                                <div className="cc-detail-actions">
+                                    <button type="submit" className="submit-btn" disabled={busyAction === 'propose'}>{busyAction === 'propose' ? 'Sending…' : 'Send proposal'}</button>
+                                    <button type="button" className="action-view-btn" onClick={() => setShowPropose(false)}>Back</button>
+                                </div>
+                            </form>
+                        ) : showReschedule ? (
+                            <form className="cc-modal-record" onSubmit={submitReschedule}>
+                                <strong>Reschedule appointment</strong>
+                                <label>New date
+                                    <input type="date" required value={rescheduleForm.appointment_date} onChange={event => setRescheduleForm(current => ({ ...current, appointment_date: event.target.value }))} />
+                                </label>
+                                <label>New time
+                                    <input type="time" lang="en-US" required value={rescheduleForm.appointment_time} onChange={event => setRescheduleForm(current => ({ ...current, appointment_time: event.target.value }))} />
+                                </label>
+                                <div className="cc-detail-actions">
+                                    <button type="submit" className="submit-btn" disabled={busyAction === 'reschedule'}>{busyAction === 'reschedule' ? 'Saving…' : 'Save new schedule'}</button>
+                                    <button type="button" className="action-view-btn" onClick={() => setShowReschedule(false)}>Back</button>
+                                </div>
+                            </form>
+                        ) : (
+                            <div className="cc-detail-actions">
+                                {status === 'pending' && <button type="button" className="submit-btn" disabled={busyAction === 'confirmed' || (selectedAppt.additional_information?.request_kind === 'advance' && !advanceScheduleId)} onClick={() => patchStatus('confirmed', undefined, selectedAppt.additional_information?.request_kind === 'advance' ? advanceScheduleId : undefined)}>{busyAction === 'confirmed' ? 'Saving…' : 'Accept'}</button>}
+                                {status === 'confirmed' && !selectedAppt.attendance_status && <button type="button" className="submit-btn" disabled={busyAction === 'check-in'} onClick={checkIn}>{busyAction === 'check-in' ? 'Saving…' : 'Check in'}</button>}
+                                {status === 'confirmed' && ['checked_in', 'late'].includes(String(selectedAppt.attendance_status || '')) && <button type="button" className="submit-btn" disabled={busyAction === 'in_consultation'} onClick={() => patchStatus('in_consultation')}>{busyAction === 'in_consultation' ? 'Saving…' : 'Start consultation'}</button>}
+                                {status === 'pending' && <button type="button" className="action-view-btn" disabled={busyAction === 'rejected' || !refusalReason.trim()} onClick={() => patchStatus('rejected', refusalReason.trim())}>{busyAction === 'rejected' ? 'Saving…' : 'Refuse'}</button>}
+                                {status === 'pending' && <button type="button" className="action-view-btn" onClick={() => setShowPropose(true)}>Propose alternative</button>}
+                                {['pending', 'confirmed'].includes(status) && <button type="button" className="action-view-btn" onClick={() => setShowReschedule(true)}>Reschedule</button>}
+                                {['pending', 'confirmed'].includes(status) && (
+                                    <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+                                        <input aria-label="Cancellation reason" placeholder="Cancellation reason (required)" value={cancelReason} onChange={event => setCancelReason(event.target.value)} maxLength={1000} style={{ minWidth: 180 }} />
+                                        <button type="button" className="action-view-btn" disabled={busyAction === 'cancelled' || !cancelReason.trim()} onClick={() => patchStatus('cancelled', cancelReason.trim())}>{busyAction === 'cancelled' ? 'Saving…' : 'Cancel'}</button>
+                                    </span>
+                                )}
+                                <button type="button" className="action-view-btn" onClick={() => navigate('/admin/waiting-queue')}>Open Waiting Queue</button>
+                            </div>
+                        )}
+
+                        {status === 'in_consultation' && (
+                            <form className="cc-modal-record" onSubmit={submitConsultation}>
+                                <strong>Consultation record</strong>
+                                <label>Diagnosis notes
+                                    <textarea maxLength={10000} rows={2} value={consultForm.diagnosis_notes} onChange={event => { consultDirtyRef.current = true; setConsultForm(current => ({ ...current, diagnosis_notes: event.target.value })); }} />
+                                </label>
+                                <label>Consultation notes
+                                    <textarea maxLength={10000} rows={3} value={consultForm.consultation_notes} onChange={event => { consultDirtyRef.current = true; setConsultForm(current => ({ ...current, consultation_notes: event.target.value })); }} />
+                                </label>
+                                <label>Instructions for the student
+                                    <textarea maxLength={10000} rows={2} value={consultForm.instructions} onChange={event => { consultDirtyRef.current = true; setConsultForm(current => ({ ...current, instructions: event.target.value })); }} />
+                                </label>
+                                <label>Follow-up recommendation
+                                    <textarea maxLength={10000} rows={2} value={consultForm.follow_up_recommendation} onChange={event => { consultDirtyRef.current = true; setConsultForm(current => ({ ...current, follow_up_recommendation: event.target.value })); }} />
+                                </label>
+                                <label><input type="checkbox" checked={consultForm.finalize} onChange={event => { consultDirtyRef.current = true; setConsultForm(current => ({ ...current, finalize: event.target.checked })); }} /> Finalize record and complete the appointment</label>
+                                <div className="cc-detail-actions">
+                                    <button type="submit" className="submit-btn" disabled={busyAction === 'consult'}>{busyAction === 'consult' ? 'Saving…' : consultForm.finalize ? 'Finalize & complete' : 'Save consultation'}</button>
+                                </div>
+                            </form>
+                        )}
+                    </div>
+                </div>
+            </div>
+        )}
+        </>
     );
 }

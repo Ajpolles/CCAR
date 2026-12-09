@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Bell, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
+import { formatTime12 } from '../../utils/timeFormat';
 import { canonicalSpecialty, suggestSpecialties } from '../../components/specialtyUtils';
 import BookAppointment from './BookAppointment';
 import StudentCalendarPage from './Calendar';
@@ -96,10 +97,10 @@ export default function StudentAppointmentsPage() {
         const own = schedules.filter(schedule => String(schedule.user_id) === String(selectedDoctor.id));
         if (!own.length) return null;
         const dayOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-        const weekdays = [...new Set(own.map(schedule => weekdayOf(schedule.available_date)))].sort((a, b) => dayOrder.indexOf(a) - dayOrder.indexOf(b));
+        const weekdays = [...new Set(own.map(schedule => schedule.is_recurring ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][Number(schedule.weekday)] : weekdayOf(schedule.available_date)))].sort((a, b) => dayOrder.indexOf(a) - dayOrder.indexOf(b));
         const starts = own.map(schedule => String(schedule.start_time).slice(0, 5)).sort();
         const ends = own.map(schedule => String(schedule.end_time).slice(0, 5)).sort();
-        return `${weekdays.join(', ')} · ${starts[0]}–${ends[ends.length - 1]}`;
+        return `${weekdays.join(', ')} · ${formatTime12(starts[0])}–${formatTime12(ends[ends.length - 1])}`;
     }, [schedules, selectedDoctor]);
 
     const bookWithDoctor = () => {

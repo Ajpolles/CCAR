@@ -27,11 +27,17 @@ CREATE TABLE users (
 CREATE TABLE staff_schedules (
     id SERIAL PRIMARY KEY,
     user_id INTEGER REFERENCES users(user_id) ON DELETE SET NULL,
-    available_date DATE NOT NULL,
+    available_date DATE,
+    weekday SMALLINT CHECK (weekday BETWEEN 0 AND 6),
+    is_recurring BOOLEAN NOT NULL DEFAULT FALSE,
     start_time TIME WITHOUT TIME ZONE NOT NULL,
     end_time TIME WITHOUT TIME ZONE NOT NULL,
     is_available BOOLEAN NOT NULL DEFAULT TRUE,
-    CONSTRAINT staff_schedules_check CHECK (end_time > start_time)
+    CONSTRAINT staff_schedules_check CHECK (end_time > start_time),
+    CONSTRAINT staff_schedules_mode_check CHECK (
+        (is_recurring = TRUE AND weekday IS NOT NULL AND available_date IS NULL)
+        OR (is_recurring = FALSE AND available_date IS NOT NULL)
+    )
 );
 
 CREATE TABLE clinic_operating_hours (

@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { apiFetch } from '../../services/api';
+import { formatTime12 } from '../../utils/timeFormat';
 
 const dateString = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
@@ -72,16 +73,16 @@ export default function Waitlist() {
                 </select></label>
                 <label>From<input type="date" min={dateString(new Date())} required value={form.start_date} onChange={event => setForm({ ...form, start_date: event.target.value, end_date: form.end_date < event.target.value ? '' : form.end_date })} /></label>
                 <label>Through<input type="date" min={form.start_date || dateString(new Date())} required value={form.end_date} onChange={event => setForm({ ...form, end_date: event.target.value })} /></label>
-                <label>Preferred time from (optional)<input type="time" value={form.preferred_start_time} onChange={event => setForm({ ...form, preferred_start_time: event.target.value })} /></label>
-                <label>Preferred time until (optional)<input type="time" value={form.preferred_end_time} onChange={event => setForm({ ...form, preferred_end_time: event.target.value })} /></label>
+                <label>Preferred time from (optional)<input type="time" lang="en-US" value={form.preferred_start_time} onChange={event => setForm({ ...form, preferred_start_time: event.target.value })} /></label>
+                <label>Preferred time until (optional)<input type="time" lang="en-US" value={form.preferred_end_time} onChange={event => setForm({ ...form, preferred_end_time: event.target.value })} /></label>
                 <button type="submit">Save waitlist preferences</button>
             </form>
         </section>
         <section className="section-card"><h2>Your waitlist preferences and offers</h2>
             {entries.length === 0 ? <p>You have no waitlist preferences.</p> : entries.map(item => <article key={`${item.id}-${item.offer_id || 'entry'}`} style={{ padding: 12, borderTop: '1px solid #e2e8f0' }}>
                 <strong>{item.appointment_type_name}</strong> · {item.start_date} to {item.end_date} · {item.status}
-                {(item.preferred_start_time || item.preferred_end_time) && ` · ${String(item.preferred_start_time).slice(0, 5)}–${String(item.preferred_end_time).slice(0, 5)}`}
-                {item.offer_id && <div style={{ marginTop: 8 }}><p>A time opened: {item.offered_date} at {String(item.offered_time).slice(0, 5)} · {item.offer_status}</p>
+                {(item.preferred_start_time || item.preferred_end_time) && ` · ${formatTime12(item.preferred_start_time)}–${formatTime12(item.preferred_end_time)}`}
+                {item.offer_id && <div style={{ marginTop: 8 }}><p>A time opened: {item.offered_date} at {formatTime12(item.offered_time)} · {item.offer_status}</p>
                     {item.offer_status === 'notified' && <><button type="button" onClick={() => respond(item.offer_id, 'accepted')}>Accept notice</button>{' '}<button type="button" onClick={() => respond(item.offer_id, 'declined')}>Decline</button></>}
                     {item.offer_status === 'accepted' && <Link to={`/student/appointments?appointment_type_id=${item.appointment_type_id}&date=${item.offered_date}&time=${String(item.offered_time).slice(0, 5)}&tab=book`}>Continue with this offered time</Link>}
                 </div>}

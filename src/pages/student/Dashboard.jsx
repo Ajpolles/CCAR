@@ -1,4 +1,5 @@
 import { apiFetch } from '../../services/api';
+import { formatTime12 } from '../../utils/timeFormat';
 import { useEffect, useMemo, useState, useContext } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
@@ -145,7 +146,7 @@ export default function Dashboard() {
                             <div className="dash-next-sub">{upcomingAppt.appointment_type_name || 'Clinic appointment'}</div>
                         </div>
                         <div className="dash-next-when">
-                            {new Date(upcomingAppt.appointment_date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} · {String(upcomingAppt.appointment_time || '').slice(0, 5)}
+                            {new Date(upcomingAppt.appointment_date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })} · {formatTime12(upcomingAppt.appointment_time)}
                         </div>
                         <div>{statusPill(upcomingAppt)}{upcomingAppt.additional_information?.request_kind === 'advance' && <span className="status-badge badge-pending" style={{ marginLeft: 6 }}>Advance request</span>}</div>
                         <p style={{ margin: 0 }}>
@@ -192,7 +193,7 @@ export default function Dashboard() {
                                     <span className="dash-list-avatar">{initials(`${item.admin_first_name || ''} ${item.admin_last_name || ''}`.trim() || 'Clinic')}</span>
                                     <span className="dash-list-main">
                                         <span className="dash-list-title">{`${item.admin_first_name || ''} ${item.admin_last_name || ''}`.trim() || 'Clinic staff'}</span>
-                                        <br /><span className="dash-list-sub">{item.appointment_type_name || 'Clinic appointment'} · {String(item.appointment_date).slice(0, 10)} · {String(item.appointment_time || '').slice(0, 5)}</span>
+                                        <br /><span className="dash-list-sub">{item.appointment_type_name || 'Clinic appointment'} · {String(item.appointment_date).slice(0, 10)} · {formatTime12(item.appointment_time)}</span>
                                     </span>
                                     {statusPill(item)}
                                 </button>
