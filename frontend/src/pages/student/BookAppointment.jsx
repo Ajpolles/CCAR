@@ -34,6 +34,7 @@ export default function BookAppointment({ embedded = false } = {}) {
     const [documentError, setDocumentError] = useState('');
     const [doctorFilter, setDoctorFilter] = useState(() => searchParams.get('doctor_id') || null);
     const [advanceRequested, setAdvanceRequested] = useState(false);
+    const [flexibleTime, setFlexibleTime] = useState(false);
     const [advanceForm, setAdvanceForm] = useState({
         preferred_time: '',
         preferred_end_time: '',
@@ -795,11 +796,13 @@ export default function BookAppointment({ embedded = false } = {}) {
             }
 
             // Availability does not block submission: students may submit
-            // their preferred schedule/time even when it is not currently
-            // available. The backend saves such requests as pending clinic
-            // review instead of rejecting them. (Schedule/time remain
-            // required fields for a regular booking; the advance-request
-            // section above validates its own preferred time.)
+            // without a schedule and/or without an available slot. The
+            // backend saves such requests as pending clinic review instead
+            // of rejecting them. An empty time is only acceptable with the
+            // explicit flexible-time option — never submitted silently.
+            if (!advanceRequested && !flexibleTime && !formData.time) {
+                throw new Error('Choose a preferred time, or select flexible time if you have no preferred time.');
+            }
 
             const consent = {
                 version: consentPolicy?.version,
@@ -854,8 +857,18 @@ export default function BookAppointment({ embedded = false } = {}) {
                     profession_acknowledgment: professionAcknowledgment
                 }
                 : {
-                    ...formData,
-                    additional_information: additionalInformation,
+                    date: formData.date,
+                    time: flexibleTime ? '' : formData.time,
+                    ...(flexibleTime ? { flexible_time: true } : {}),
+                    reason: formData.reason,
+                    schedule_id: formData.schedule_id || null,
+                    appointment_type_id: formData.appointment_type_id,
+                    additional_information: {
+                        ...additionalInformation,
+                        ...(doctorFilter
+                            ? { preferred_doctor_id: String(doctorFilter) }
+                            : {})
+                    },
                     consent,
                     profession_acknowledgment: professionAcknowledgment
                 };
@@ -1093,7 +1106,7 @@ export default function BookAppointment({ embedded = false } = {}) {
 
                     <div className="form-group">
                         <label htmlFor="schedule_id">
-                            Available clinic schedule
+                            Clinic schedule (optional)
                         </label>
 
                         <select
@@ -1101,13 +1114,12 @@ export default function BookAppointment({ embedded = false } = {}) {
                             name="schedule_id"
                             value={formData.schedule_id || ''}
                             onChange={handleChange}
-                            required={!advanceRequested}
                             disabled={loadingSchedules || schedulesForDate.length === 0}
                         >
                             <option value="">
                                 {loadingSchedules
                                     ? 'Loading schedules…'
-                                    : 'Choose a schedule'}
+                                    : 'No schedule preference — clinic will assign one'}
                             </option>
 
                             {schedulesForDate.map(schedule => (
@@ -1144,8 +1156,11 @@ export default function BookAppointment({ embedded = false } = {}) {
                     <div className="form-group">
                         <label htmlFor="time">Time</label>
 
-                        {!loadingSlots &&
-                        selectedSchedule &&
+                        {flexibleTime ? (
+                            <p role="status">
+                                Flexible time — no preferred time needed. Clinic staff will assign a time when reviewing your request.
+                            </p>
+                        ) : !loadingSlots &&
                         selectedAppointmentType &&
                         slots.length === 0 ? (
                             <>
@@ -1196,6 +1211,22 @@ export default function BookAppointment({ embedded = false } = {}) {
                                 ))}
                             </select>
                         )}
+
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={flexibleTime}
+                                disabled={advanceRequested}
+                                onChange={event => {
+                                    setFlexibleTime(event.target.checked);
+                                    setReviewing(false);
+                                    if (event.target.checked) {
+                                        setFormData(current => ({ ...current, time: '' }));
+                                    }
+                                }}
+                            />
+                            {' '}I have no preferred time (flexible)
+                        </label>
                     </div>
 
                     {/* Always available, even when schedules or slots are unavailable. */}
@@ -1435,10 +1466,12 @@ export default function BookAppointment({ embedded = false } = {}) {
                                 {formData.date} at{' '}
                                 {advanceRequested
                                     ? advanceForm.preferred_time
-                                    : formData.time}
-                                {advanceRequested
+                                    : flexibleTime
+                                        ? 'flexible time (clinic will assign)'
+                                        : formData.time}
+                                {advanceRequested || !selectedSchedule
                                     ? ''
-                                    : ` with ${selectedSchedule?.admin_first_name || ''} ${selectedSchedule?.admin_last_name || ''}`}
+                                    : ` with ${selectedSchedule.admin_first_name || ''} ${selectedSchedule.admin_last_name || ''}`}
                             </p>
 
                             {advanceRequested && advanceForm.preferred_end_time && (

@@ -364,3 +364,92 @@ test('booking with a nonexistent schedule_id is still rejected', async () => {
     });
     assert.equal(res.status, 400);
 });
+
+test('booking with no schedule selected is saved as a pending advance request', async () => {
+    const res = await call('POST', '/api/appointments', {
+        token: tokens.student,
+        body: {
+            date: DATE_FREE, time: '11:00', reason: 'No schedule selected', schedule_id: null,
+            appointment_type_id: ids.typeId, additional_information: {}, consent,
+            profession_acknowledgment: fallbackAck
+        }
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    assert.equal(res.data.appointment.status, 'pending');
+    assert.equal(res.data.appointment.schedule_id, null);
+    assert.equal(res.data.appointment.additional_information.request_kind, 'advance');
+    ids.noScheduleRequest = res.data.appointment.id;
+
+    const list = await call('GET', '/api/admin/advance-requests', { token: tokens.staffB });
+    assert.equal(list.status, 200);
+    assert.ok(list.data.some(item => item.id === ids.noScheduleRequest),
+        'no-schedule request appears in the staff advance-request triage list');
+});
+
+test('flexible-time request with empty schedule_id/time is saved with a NULL time', async () => {
+    const res = await call('POST', '/api/appointments', {
+        token: tokens.student,
+        body: {
+            date: DATE_FREE, time: '', flexible_time: true, reason: '123', schedule_id: '',
+            appointment_type_id: ids.typeId, additional_information: {}, consent,
+            profession_acknowledgment: fallbackAck
+        }
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    assert.equal(res.data.appointment.status, 'pending');
+    assert.equal(res.data.appointment.schedule_id, null);
+    assert.equal(res.data.appointment.appointment_time, null, 'no invented time is stored');
+    assert.equal(res.data.appointment.additional_information.flexible_time, true);
+    assert.equal(res.data.appointment.additional_information.request_kind, 'advance');
+    ids.flexibleRequest = res.data.appointment.id;
+
+    const { rows } = await pool.query('SELECT appointment_time FROM appointments WHERE id=$1', [ids.flexibleRequest]);
+    assert.equal(rows[0].appointment_time, null);
+});
+
+test('flexible-time request with a schedule keeps the schedule and a NULL time', async () => {
+    const res = await call('POST', '/api/appointments', {
+        token: tokens.student,
+        body: {
+            date: DATE_A, time: '', flexible_time: true, reason: 'Flexible with schedule', schedule_id: ids.scheduleA,
+            appointment_type_id: ids.typeId, additional_information: {}, consent,
+            profession_acknowledgment: fallbackAck
+        }
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    assert.equal(res.data.appointment.status, 'pending');
+    assert.equal(res.data.appointment.schedule_id, ids.scheduleA);
+    assert.equal(res.data.appointment.appointment_time, null);
+    assert.equal(res.data.appointment.additional_information.request_kind, 'unavailable_schedule');
+    assert.equal(res.data.appointment.additional_information.flexible_time, true);
+});
+
+test('staff confirmation of a flexible request assigns schedule and time', async () => {
+    const bare = await patchStatus(ids.flexibleRequest, { status: 'confirmed' }, tokens.staffB);
+    assert.equal(bare.status, 409, 'cannot confirm without schedule/time');
+
+    const published = (await pool.query(`SELECT id FROM staff_schedules WHERE available_date=$1 LIMIT 1`, [DATE_FREE])).rows[0].id;
+    const confirmed = await patchStatus(ids.flexibleRequest,
+        { status: 'confirmed', schedule_id: published, appointment_time: '10:30' }, tokens.staffB);
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.data));
+    const { rows } = await pool.query('SELECT status, schedule_id, appointment_time::text AS t FROM appointments WHERE id=$1', [ids.flexibleRequest]);
+    assert.equal(rows[0].status, 'confirmed');
+    assert.equal(rows[0].schedule_id, published);
+    assert.equal(rows[0].t.slice(0, 5), '10:30');
+});
+
+test('missing date, reason, type, consent, or a silent empty time are rejected', async () => {
+    const base = {
+        date: DATE_FREE, time: '11:00', reason: 'Validation check', schedule_id: null,
+        appointment_type_id: ids.typeId, additional_information: {}, consent,
+        profession_acknowledgment: fallbackAck
+    };
+    const post = body => call('POST', '/api/appointments', { token: tokens.student, body });
+
+    assert.equal((await post({ ...base, date: '' })).status, 400, 'missing date');
+    assert.equal((await post({ ...base, reason: '' })).status, 400, 'missing reason');
+    assert.equal((await post({ ...base, appointment_type_id: '' })).status, 400, 'missing appointment type');
+    assert.equal((await post({ ...base, consent: undefined })).status, 400, 'missing consent');
+    assert.equal((await post({ ...base, time: '' })).status, 400, 'empty time without flexible_time');
+    assert.equal((await post({ ...base, flexible_time: true })).status, 400, 'time together with flexible_time');
+});

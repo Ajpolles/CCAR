@@ -2,8 +2,11 @@ export const buildBookingNotification = ({ appointment, appointmentType, staff, 
     const status = appointment.status === 'confirmed' ? 'Confirmed' : 'Pending staff approval';
     const preparation = appointmentType.description?.trim() || 'Arrive a few minutes early and follow the clinic staff instructions.';
     const documents = requiredDocuments.length ? requiredDocuments.join(', ') : 'None listed';
+    const when = appointment.appointment_time
+        ? `${appointment.appointment_date} at ${String(appointment.appointment_time).slice(0, 5)}`
+        : `${appointment.appointment_date} at a flexible time (clinic staff will assign a time)`;
     const message = [
-        `${appointmentType.name} appointment: ${appointment.appointment_date} at ${String(appointment.appointment_time).slice(0, 5)}.`,
+        `${appointmentType.name} appointment: ${when}.`,
         `Doctor: ${[staff.first_name, staff.last_name].filter(Boolean).join(' ') || 'Clinic staff'}.`,
         `Status: ${status}.`,
         `Preparation: ${preparation}`,

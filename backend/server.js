@@ -1496,11 +1496,22 @@ app.post(
             appointment_type_id,
             additional_information = {},
             consent,
-            profession_acknowledgment
+            profession_acknowledgment,
+            flexible_time
         } = req.body || {};
 
-        if (!isValidDateOnly(date) || !isValidTime(time)
-            || !accountIdIsValid(String(schedule_id ?? ''))
+        // schedule_id is optional (NULL = clinic assigns one at review) and
+        // time is optional only with an explicit flexible_time: true. An
+        // empty time without that flag is never silently accepted.
+        const flexibleTime = flexible_time === true;
+        const hasScheduleId = schedule_id !== undefined && schedule_id !== null && String(schedule_id).trim() !== '';
+        const hasTime = typeof time === 'string' && time.trim() !== '';
+
+        if (!isValidDateOnly(date)
+            || (hasTime && !isValidTime(time))
+            || (!hasTime && !flexibleTime)
+            || (hasTime && flexibleTime)
+            || (hasScheduleId && !accountIdIsValid(String(schedule_id)))
             || !accountIdIsValid(String(appointment_type_id ?? ''))
             || !additional_information || typeof additional_information !== 'object' || Array.isArray(additional_information)
             || Object.entries(additional_information).length > 20
@@ -1508,7 +1519,7 @@ app.post(
             || JSON.stringify(additional_information).length > 5000
             || typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
             return res.status(400).json({
-                error: 'Choose an available schedule and provide a valid date, time, and reason (up to 1000 characters)'
+                error: 'Provide a valid date, appointment type, and reason (up to 1000 characters), plus either a preferred time or flexible_time: true'
             });
         }
 
@@ -1537,48 +1548,70 @@ app.post(
                 await client.query('ROLLBACK');
                 return res.status(400).json({ error: 'Complete all required appointment information', missing_information: missingInformation });
             }
-            // The schedule must exist (and belong to an active staff admin),
-            // but it does NOT have to be currently available: students may
-            // submit against an unavailable/out-of-window schedule, and such
-            // requests are saved as pending for clinic review instead of
-            // being rejected (see requiresReview below). Availability still
-            // governs the strict slot path and staff confirmation.
-            const schedule = await client.query(
-                `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time,
-                        ss.available_date::text AS available_date, ss.weekday, ss.is_recurring, ss.is_available,
-                        staff.first_name, staff.last_name, staff.position AS staff_position
-                 FROM staff_schedules ss
-                 JOIN users staff ON staff.user_id = ss.user_id
-                 WHERE ss.id = $1
-                   AND staff.role = 'admin' AND staff.is_active = TRUE
-                 FOR UPDATE OF ss`,
-                [Number(schedule_id)]
-            );
-            if (!schedule.rows[0]) {
-                await client.query('ROLLBACK');
-                return res.status(400).json({ error: 'Choose a clinic schedule for that appointment' });
-            }
+            // A provided schedule must exist (and belong to an active staff
+            // admin), but it does NOT have to be currently available, and no
+            // schedule is required at all (schedule_id NULL, assigned at
+            // review). Such requests are saved as pending for clinic review
+            // instead of being rejected (see requiresReview below).
+            // Availability still governs the strict slot path and staff
+            // confirmation.
             const { rows: todayRows } = await client.query('SELECT CURRENT_DATE::text AS today');
-            const scheduleRow = schedule.rows[0];
-            const [dateYear, dateMonth, dateDay] = date.split('-').map(Number);
-            const requestedWeekday = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay)).getUTCDay();
-            const scheduleDateMatches = scheduleRow.available_date === date
-                || (scheduleRow.is_recurring === true && Number(scheduleRow.weekday) === requestedWeekday);
-            const scheduleWindowMatches = timeToSeconds(time) >= timeToSeconds(scheduleRow.start_time)
-                && timeToSeconds(time) < timeToSeconds(scheduleRow.end_time);
-            const scheduleAvailable = scheduleRow.is_available === true
-                && date >= todayRows[0].today
-                && scheduleDateMatches
-                && scheduleWindowMatches;
+            let scheduleRow = null;
+            if (hasScheduleId) {
+                const schedule = await client.query(
+                    `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time,
+                            ss.available_date::text AS available_date, ss.weekday, ss.is_recurring, ss.is_available,
+                            staff.first_name, staff.last_name, staff.position AS staff_position
+                     FROM staff_schedules ss
+                     JOIN users staff ON staff.user_id = ss.user_id
+                     WHERE ss.id = $1
+                       AND staff.role = 'admin' AND staff.is_active = TRUE
+                     FOR UPDATE OF ss`,
+                    [Number(schedule_id)]
+                );
+                if (!schedule.rows[0]) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: 'Choose a clinic schedule for that appointment' });
+                }
+                scheduleRow = schedule.rows[0];
+            }
+            let scheduleAvailable = false;
+            if (scheduleRow && hasTime) {
+                const [dateYear, dateMonth, dateDay] = date.split('-').map(Number);
+                const requestedWeekday = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay)).getUTCDay();
+                const scheduleDateMatches = scheduleRow.available_date === date
+                    || (scheduleRow.is_recurring === true && Number(scheduleRow.weekday) === requestedWeekday);
+                const scheduleWindowMatches = timeToSeconds(time) >= timeToSeconds(scheduleRow.start_time)
+                    && timeToSeconds(time) < timeToSeconds(scheduleRow.end_time);
+                scheduleAvailable = scheduleRow.is_available === true
+                    && date >= todayRows[0].today
+                    && scheduleDateMatches
+                    && scheduleWindowMatches;
+            }
             const requiresReview = !scheduleAvailable;
-            const restrictionError = scheduleRestrictionError(appointmentType.rows[0].scheduling_restrictions, {
-                date, staffId: schedule.rows[0].user_id, today: todayRows[0].today
+            if (requiresReview && date < todayRows[0].today) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Choose today or a future date for an appointment request' });
+            }
+            const restrictionInput = scheduleRow
+                ? appointmentType.rows[0].scheduling_restrictions
+                : { ...appointmentType.rows[0].scheduling_restrictions };
+            if (!scheduleRow) delete restrictionInput.allowed_staff_ids;
+            const restrictionError = scheduleRestrictionError(restrictionInput, {
+                date, staffId: scheduleRow?.user_id ?? 0, today: todayRows[0].today
             });
             if (restrictionError) {
                 await client.query('ROLLBACK');
                 return res.status(400).json({ error: restrictionError });
             }
-            const professionKey = resolveProfessionKey({ position: schedule.rows[0].staff_position, typeName: appointmentType.rows[0].name });
+            let staffPosition = scheduleRow?.staff_position || null;
+            if (!staffPosition && accountIdIsValid(String(additional_information.preferred_doctor_id ?? ''))) {
+                const doctor = await client.query(
+                    `SELECT position FROM users WHERE user_id=$1 AND role='admin' AND is_active=TRUE`,
+                    [Number(additional_information.preferred_doctor_id)]);
+                staffPosition = doctor.rows[0]?.position || null;
+            }
+            const professionKey = resolveProfessionKey({ position: staffPosition, typeName: appointmentType.rows[0].name });
             const professionTemplate = await fetchDisclaimerTemplate(client, professionKey);
             const professionValidation = validateProfessionAcknowledgment(professionTemplate, profession_acknowledgment);
             if (!professionValidation.valid) {
@@ -1586,7 +1619,7 @@ app.post(
                 return res.status(400).json({ error: professionValidation.error });
             }
 
-            const staffId = schedule.rows[0].user_id;
+            const staffId = scheduleRow?.user_id ?? null;
             const policy = await client.query('SELECT * FROM clinic_appointment_policy WHERE id=1 FOR SHARE');
             const clinicPolicy = policy.rows[0];
             if (clinicPolicy.max_active_appointments_per_student !== null) {
@@ -1607,8 +1640,8 @@ app.post(
             // before confirming, exactly as for advance requests.
             if (!requiresReview) {
                 const selectedSeconds = timeToSeconds(time);
-                const startSeconds = timeToSeconds(schedule.rows[0].start_time);
-                const endSeconds = timeToSeconds(schedule.rows[0].end_time);
+                const startSeconds = timeToSeconds(scheduleRow.start_time);
+                const endSeconds = timeToSeconds(scheduleRow.end_time);
                 const durationSeconds = appointmentType.rows[0].duration_minutes * 60;
                 if (selectedSeconds < startSeconds || selectedSeconds + durationSeconds > endSeconds
                     || (selectedSeconds - startSeconds) % durationSeconds !== 0) {
@@ -1625,7 +1658,7 @@ app.post(
                      FROM staff_schedule_exceptions
                      WHERE is_active=TRUE AND start_date <= $1::date AND end_date >= $1::date
                        AND (staff_id IS NULL OR staff_id=$2) FOR SHARE`,
-                    [date, schedule.rows[0].user_id]
+                    [date, scheduleRow.user_id]
                 );
                 const blocked = exceptions.rows.some(exception => !exception.start_time
                     || (selectedSeconds < timeToSeconds(exception.end_time)
@@ -1665,16 +1698,21 @@ app.post(
                  RETURNING *`,
                 [
                     req.user.id,
-                    Number(schedule_id),
+                    hasScheduleId ? Number(schedule_id) : null,
                     Number(appointment_type_id),
                     appointmentReference(),
                     date,
-                    time,
+                    flexibleTime ? null : time,
                     reason.trim(),
                     JSON.stringify({
                         ...additional_information,
                         ...professionSnapshotFields(professionTemplate),
-                        ...(requiresReview ? { request_kind: 'unavailable_schedule' } : {})
+                        ...(requiresReview
+                            ? {
+                                request_kind: hasScheduleId ? 'unavailable_schedule' : 'advance',
+                                ...(flexibleTime ? { flexible_time: true } : {})
+                            }
+                            : {})
                     }),
                     requiresReview || appointmentType.rows[0].requires_approval ? 'pending' : 'confirmed'
                 ]
@@ -1687,7 +1725,12 @@ app.post(
                 actorRole: req.user.role,
                 metadata: {
                     ...(professionTemplate ? { profession_key: professionTemplate.profession_key, profession_disclaimer_version: professionTemplate.version } : {}),
-                    ...(requiresReview ? { request_kind: 'unavailable_schedule' } : {})
+                    ...(requiresReview
+                        ? {
+                            request_kind: hasScheduleId ? 'unavailable_schedule' : 'advance',
+                            ...(flexibleTime ? { flexible_time: true } : {})
+                        }
+                        : {})
                 }
             });
 
@@ -1703,7 +1746,7 @@ app.post(
             await createNotification(client, {
                 userId: req.user.id, appointmentId: rows[0].id, type: 'booking_submitted',
                 ...buildBookingNotification({ appointment: rows[0], appointmentType: appointmentType.rows[0],
-                    staff: schedule.rows[0], requiredDocuments: consentPolicy.rows[0].required_documents }),
+                    staff: scheduleRow || {}, requiredDocuments: consentPolicy.rows[0].required_documents }),
                 dedupeKey: `appointment:${rows[0].id}:booking-submitted:user:${req.user.id}`
             });
             if (rows[0].status === 'pending') await notifyActiveAdmins(client, {
@@ -2434,7 +2477,7 @@ app.patch(
             'no_show'
         ];
 
-        const { status, reason, schedule_id } = req.body || {};
+        const { status, reason, schedule_id, appointment_time } = req.body || {};
 
         if (typeof status !== 'string' || !allowedStatuses.includes(status.toLowerCase())) {
             return res.status(400).json({
@@ -2491,12 +2534,19 @@ app.patch(
             // accepting. The schedule is validated exactly like a normal
             // booking below, in this same transaction, before confirming.
             let assignedScheduleId = existing.rows[0].schedule_id;
-            if (previousStatus === 'pending' && nextStatus === 'confirmed' && !assignedScheduleId) {
-                if (!accountIdIsValid(String(schedule_id ?? ''))) {
-                    await client.query('ROLLBACK');
-                    return res.status(409).json({ error: 'Assign a clinic schedule before confirming this advance request, or propose an alternative time' });
+            // Flexible-time requests have no appointment_time yet; staff may
+            // supply one (appointment_time) when confirming with a schedule.
+            let assignedTime = existing.rows[0].appointment_time
+                ? String(existing.rows[0].appointment_time).slice(0, 5)
+                : (isValidTime(appointment_time) ? appointment_time : null);
+            if (previousStatus === 'pending' && nextStatus === 'confirmed' && (!assignedScheduleId || !assignedTime)) {
+                if (accountIdIsValid(String(schedule_id ?? ''))) {
+                    assignedScheduleId = Number(schedule_id);
                 }
-                assignedScheduleId = Number(schedule_id);
+                if (!assignedScheduleId || !assignedTime) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: 'Assign a clinic schedule and time before confirming this request, or propose an alternative time' });
+                }
             }
             if (previousStatus === 'pending' && nextStatus === 'confirmed') {
                 const booking = await client.query(
@@ -2527,11 +2577,12 @@ app.patch(
                     await client.query('ROLLBACK');
                     return res.status(409).json({ error: restrictionError });
                 }
-                const start = timeToSeconds(slot.appointment_time);
+                const slotTime = slot.appointment_time ? String(slot.appointment_time).slice(0, 5) : assignedTime;
+                const start = timeToSeconds(slotTime);
                 const duration = slot.duration_minutes * 60;
                 if (start < timeToSeconds(slot.start_time) || start + duration > timeToSeconds(slot.end_time)
                     || (start - timeToSeconds(slot.start_time)) % duration !== 0
-                    || !await validateClinicWindow(client, slot.appointment_date, slot.appointment_time, formatTime(start + duration), true)) {
+                    || !await validateClinicWindow(client, slot.appointment_date, slotTime, formatTime(start + duration), true)) {
                     await client.query('ROLLBACK');
                     return res.status(409).json({ error: 'The appointment time no longer fits the active clinic schedule' });
                 }
@@ -2548,7 +2599,7 @@ app.patch(
                 const occupancyConflict = await validateSlotOccupancy(client, {
                     scheduleId: assignedScheduleId, staffId: slot.staff_id, userId: slot.user_id,
                     appointmentTypeId: slot.appointment_type_id, date: slot.appointment_date,
-                    time: slot.appointment_time, durationMinutes: slot.duration_minutes,
+                    time: slotTime, durationMinutes: slot.duration_minutes,
                     capacity: slot.capacity_per_slot,
                     pendingReserves: clinicPolicy.rows[0]?.pending_requests_reserve_capacity !== false,
                     ignoreAppointmentId: slot.id
@@ -2588,7 +2639,7 @@ app.patch(
                     return res.status(409).json({ error: 'Finalize the clinical record before completing the appointment' });
                 }
             }
-            const { rows } = await client.query(`UPDATE appointments SET status=$1, schedule_id=COALESCE(schedule_id, $3::int), updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING *`, [nextStatus, Number(req.params.id), assignedScheduleId]);
+            const { rows } = await client.query(`UPDATE appointments SET status=$1, schedule_id=COALESCE(schedule_id, $3::int), appointment_time=COALESCE(appointment_time, $4::time), updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING *`, [nextStatus, Number(req.params.id), assignedScheduleId, assignedTime]);
             if (nextStatus === 'in_consultation') {
                 const queue = await client.query("UPDATE clinic_waiting_queue SET status='in_consultation', assigned_staff_id=$1, called_at=CURRENT_TIMESTAMP WHERE appointment_id=$2 AND status='called' RETURNING id, status", [req.user.id, rows[0].id]);
                 await client.query(

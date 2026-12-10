@@ -93,7 +93,7 @@ CREATE TABLE appointments (
     schedule_id INTEGER REFERENCES staff_schedules(id) ON DELETE SET NULL,
     appointment_type_id INTEGER REFERENCES appointment_types(id) ON DELETE SET NULL,
     appointment_date DATE NOT NULL,
-    appointment_time TIME WITHOUT TIME ZONE NOT NULL,
+    appointment_time TIME WITHOUT TIME ZONE,
     reason TEXT NOT NULL,
     additional_information JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(additional_information) = 'object'),
     status VARCHAR(20) NOT NULL DEFAULT 'pending',
