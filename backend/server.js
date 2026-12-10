@@ -1537,23 +1537,40 @@ app.post(
                 await client.query('ROLLBACK');
                 return res.status(400).json({ error: 'Complete all required appointment information', missing_information: missingInformation });
             }
+            // The schedule must exist (and belong to an active staff admin),
+            // but it does NOT have to be currently available: students may
+            // submit against an unavailable/out-of-window schedule, and such
+            // requests are saved as pending for clinic review instead of
+            // being rejected (see requiresReview below). Availability still
+            // governs the strict slot path and staff confirmation.
             const schedule = await client.query(
                 `SELECT ss.id, ss.user_id, ss.start_time::text AS start_time, ss.end_time::text AS end_time,
+                        ss.available_date::text AS available_date, ss.weekday, ss.is_recurring, ss.is_available,
                         staff.first_name, staff.last_name, staff.position AS staff_position
                  FROM staff_schedules ss
                  JOIN users staff ON staff.user_id = ss.user_id
-                 WHERE ss.id = $1 AND ss.is_available = TRUE AND $2::date >= CURRENT_DATE
-                   AND (ss.available_date = $2::date OR (ss.is_recurring = TRUE AND ss.weekday = EXTRACT(DOW FROM $2::date)::int))
-                   AND $3::time >= ss.start_time AND $3::time < ss.end_time
+                 WHERE ss.id = $1
                    AND staff.role = 'admin' AND staff.is_active = TRUE
                  FOR UPDATE OF ss`,
-                [Number(schedule_id), date, time]
+                [Number(schedule_id)]
             );
             if (!schedule.rows[0]) {
                 await client.query('ROLLBACK');
-                return res.status(400).json({ error: 'Selected schedule is unavailable for that date or time' });
+                return res.status(400).json({ error: 'Choose a clinic schedule for that appointment' });
             }
             const { rows: todayRows } = await client.query('SELECT CURRENT_DATE::text AS today');
+            const scheduleRow = schedule.rows[0];
+            const [dateYear, dateMonth, dateDay] = date.split('-').map(Number);
+            const requestedWeekday = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay)).getUTCDay();
+            const scheduleDateMatches = scheduleRow.available_date === date
+                || (scheduleRow.is_recurring === true && Number(scheduleRow.weekday) === requestedWeekday);
+            const scheduleWindowMatches = timeToSeconds(time) >= timeToSeconds(scheduleRow.start_time)
+                && timeToSeconds(time) < timeToSeconds(scheduleRow.end_time);
+            const scheduleAvailable = scheduleRow.is_available === true
+                && date >= todayRows[0].today
+                && scheduleDateMatches
+                && scheduleWindowMatches;
+            const requiresReview = !scheduleAvailable;
             const restrictionError = scheduleRestrictionError(appointmentType.rows[0].scheduling_restrictions, {
                 date, staffId: schedule.rows[0].user_id, today: todayRows[0].today
             });
@@ -1569,35 +1586,6 @@ app.post(
                 return res.status(400).json({ error: professionValidation.error });
             }
 
-            const selectedSeconds = timeToSeconds(time);
-            const startSeconds = timeToSeconds(schedule.rows[0].start_time);
-            const endSeconds = timeToSeconds(schedule.rows[0].end_time);
-            const durationSeconds = appointmentType.rows[0].duration_minutes * 60;
-            if (selectedSeconds < startSeconds || selectedSeconds + durationSeconds > endSeconds
-                || (selectedSeconds - startSeconds) % durationSeconds !== 0) {
-                await client.query('ROLLBACK');
-                return res.status(400).json({ error: 'Choose a time slot generated for this appointment type' });
-            }
-            const slotEnd = formatTime(selectedSeconds + durationSeconds);
-            if (!await validateClinicWindow(client, date, time, slotEnd, true)) {
-                await client.query('ROLLBACK');
-                return res.status(400).json({ error: 'The selected time is outside clinic operating hours' });
-            }
-            const exceptions = await client.query(
-                `SELECT start_time::text AS start_time, end_time::text AS end_time
-                 FROM staff_schedule_exceptions
-                 WHERE is_active=TRUE AND start_date <= $1::date AND end_date >= $1::date
-                   AND (staff_id IS NULL OR staff_id=$2) FOR SHARE`,
-                [date, schedule.rows[0].user_id]
-            );
-            const blocked = exceptions.rows.some(exception => !exception.start_time
-                || (selectedSeconds < timeToSeconds(exception.end_time)
-                    && selectedSeconds + durationSeconds > timeToSeconds(exception.start_time)));
-            if (blocked) {
-                await client.query('ROLLBACK');
-                return res.status(400).json({ error: 'The selected time is blocked by a clinic or staff schedule exception' });
-            }
-
             const staffId = schedule.rows[0].user_id;
             const policy = await client.query('SELECT * FROM clinic_appointment_policy WHERE id=1 FOR SHARE');
             const clinicPolicy = policy.rows[0];
@@ -1611,16 +1599,53 @@ app.post(
                     return res.status(409).json({ error: 'You have reached the clinic-configured active appointment limit' });
                 }
             }
-            const occupancyConflict = await validateSlotOccupancy(client, {
-                scheduleId: Number(schedule_id), staffId, userId: req.user.id,
-                appointmentTypeId: Number(appointment_type_id), date, time,
-                durationMinutes: appointmentType.rows[0].duration_minutes,
-                capacity: appointmentType.rows[0].capacity_per_slot,
-                pendingReserves: clinicPolicy.pending_requests_reserve_capacity
-            });
-            if (occupancyConflict) {
-                await client.query('ROLLBACK');
-                return res.status(occupancyConflict.status).json({ error: occupancyConflict.error });
+
+            // Strict slot rules (grid alignment, clinic window, exceptions,
+            // capacity) apply only when the requested schedule is available
+            // for that date/time. When it is not, the request is still saved
+            // below as pending for clinic review; staff re-validate the slot
+            // before confirming, exactly as for advance requests.
+            if (!requiresReview) {
+                const selectedSeconds = timeToSeconds(time);
+                const startSeconds = timeToSeconds(schedule.rows[0].start_time);
+                const endSeconds = timeToSeconds(schedule.rows[0].end_time);
+                const durationSeconds = appointmentType.rows[0].duration_minutes * 60;
+                if (selectedSeconds < startSeconds || selectedSeconds + durationSeconds > endSeconds
+                    || (selectedSeconds - startSeconds) % durationSeconds !== 0) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: 'Choose a time slot generated for this appointment type' });
+                }
+                const slotEnd = formatTime(selectedSeconds + durationSeconds);
+                if (!await validateClinicWindow(client, date, time, slotEnd, true)) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: 'The selected time is outside clinic operating hours' });
+                }
+                const exceptions = await client.query(
+                    `SELECT start_time::text AS start_time, end_time::text AS end_time
+                     FROM staff_schedule_exceptions
+                     WHERE is_active=TRUE AND start_date <= $1::date AND end_date >= $1::date
+                       AND (staff_id IS NULL OR staff_id=$2) FOR SHARE`,
+                    [date, schedule.rows[0].user_id]
+                );
+                const blocked = exceptions.rows.some(exception => !exception.start_time
+                    || (selectedSeconds < timeToSeconds(exception.end_time)
+                        && selectedSeconds + durationSeconds > timeToSeconds(exception.start_time)));
+                if (blocked) {
+                    await client.query('ROLLBACK');
+                    return res.status(400).json({ error: 'The selected time is blocked by a clinic or staff schedule exception' });
+                }
+
+                const occupancyConflict = await validateSlotOccupancy(client, {
+                    scheduleId: Number(schedule_id), staffId, userId: req.user.id,
+                    appointmentTypeId: Number(appointment_type_id), date, time,
+                    durationMinutes: appointmentType.rows[0].duration_minutes,
+                    capacity: appointmentType.rows[0].capacity_per_slot,
+                    pendingReserves: clinicPolicy.pending_requests_reserve_capacity
+                });
+                if (occupancyConflict) {
+                    await client.query('ROLLBACK');
+                    return res.status(occupancyConflict.status).json({ error: occupancyConflict.error });
+                }
             }
 
             const { rows } = await client.query(
@@ -1646,8 +1671,12 @@ app.post(
                     date,
                     time,
                     reason.trim(),
-                    JSON.stringify({ ...additional_information, ...professionSnapshotFields(professionTemplate) }),
-                    appointmentType.rows[0].requires_approval ? 'pending' : 'confirmed'
+                    JSON.stringify({
+                        ...additional_information,
+                        ...professionSnapshotFields(professionTemplate),
+                        ...(requiresReview ? { request_kind: 'unavailable_schedule' } : {})
+                    }),
+                    requiresReview || appointmentType.rows[0].requires_approval ? 'pending' : 'confirmed'
                 ]
             );
 
@@ -1656,7 +1685,10 @@ app.post(
                 newStatus: rows[0].status,
                 actorId: req.user.id,
                 actorRole: req.user.role,
-                metadata: professionTemplate ? { profession_key: professionTemplate.profession_key, profession_disclaimer_version: professionTemplate.version } : {}
+                metadata: {
+                    ...(professionTemplate ? { profession_key: professionTemplate.profession_key, profession_disclaimer_version: professionTemplate.version } : {}),
+                    ...(requiresReview ? { request_kind: 'unavailable_schedule' } : {})
+                }
             });
 
             await persistConsentAcknowledgment(client, {
@@ -1682,7 +1714,9 @@ app.post(
             await client.query('COMMIT');
 
             res.status(201).json({
-                message: 'Appointment booked successfully',
+                message: requiresReview
+                    ? 'Appointment request submitted. It is not yet confirmed; clinic staff will review it.'
+                    : 'Appointment booked successfully',
                 appointment: rows[0]
             });
         } catch (error) {

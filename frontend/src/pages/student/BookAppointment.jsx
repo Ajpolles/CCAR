@@ -794,16 +794,12 @@ export default function BookAppointment({ embedded = false } = {}) {
                 throw new Error('Choose an active appointment type.');
             }
 
-            // Normal bookings require both a valid schedule and available time.
-            // Advance requests do not require either because they are reviewed separately.
-            if (
-                !advanceRequested &&
-                (!selectedSchedule || !formData.time)
-            ) {
-                throw new Error(
-                    'Choose an available clinic schedule and time, or select an advance appointment request.'
-                );
-            }
+            // Availability does not block submission: students may submit
+            // their preferred schedule/time even when it is not currently
+            // available. The backend saves such requests as pending clinic
+            // review instead of rejecting them. (Schedule/time remain
+            // required fields for a regular booking; the advance-request
+            // section above validates its own preferred time.)
 
             const consent = {
                 version: consentPolicy?.version,
@@ -891,28 +887,6 @@ export default function BookAppointment({ embedded = false } = {}) {
 
             console.log('[BOOKING] HTTP status:', res.status);
             console.log('[BOOKING] API response:', data);
-
-            if (
-                !res.ok &&
-                data.error === 'Selected schedule is unavailable for that date or time'
-            ) {
-                try {
-                    await loadSchedules();
-                } catch {
-                    setSchedules([]);
-                }
-
-                setFormData(current => ({
-                    ...current,
-                    schedule_id: '',
-                    date: '',
-                    time: ''
-                }));
-
-                throw new Error(
-                    'That schedule has changed or is no longer available. The schedule list is refreshed; please choose a schedule again.'
-                );
-            }
 
             if (
                 !res.ok &&
@@ -1170,46 +1144,58 @@ export default function BookAppointment({ embedded = false } = {}) {
                     <div className="form-group">
                         <label htmlFor="time">Time</label>
 
-                        <select
-                            id="time"
-                            name="time"
-                            value={formData.time}
-                            onChange={handleChange}
-                            required={!advanceRequested}
-                            disabled={
-                                !selectedSchedule ||
-                                !selectedAppointmentType ||
-                                loadingSlots ||
-                                slots.length === 0
-                            }
-                        >
-                            <option value="">
-                                {loadingSlots
-                                    ? 'Loading time slots…'
-                                    : 'Choose an available time'}
-                            </option>
-
-                            {slots.map(slot => (
-                                <option
-                                    key={`${slot.schedule_id}-${slot.time}`}
-                                    value={slot.time}
-                                >
-                                    {timeValue(slot.time)}
-                                    {slot.remaining_capacity < selectedAppointmentType.capacity_per_slot
-                                        ? ` (${slot.remaining_capacity} spaces left)`
-                                        : ''}
-                                </option>
-                            ))}
-                        </select>
-
                         {!loadingSlots &&
-                            selectedSchedule &&
-                            selectedAppointmentType &&
-                            slots.length === 0 && (
+                        selectedSchedule &&
+                        selectedAppointmentType &&
+                        slots.length === 0 ? (
+                            <>
+                                <input
+                                    type="time"
+                                    id="time"
+                                    name="time"
+                                    value={formData.time}
+                                    onChange={handleChange}
+                                    required={!advanceRequested}
+                                />
+
                                 <p role="status">
                                     There are no open slots for this appointment type and schedule.
+                                    You can still submit with your preferred time; clinic staff will review it.
                                 </p>
-                            )}
+                            </>
+                        ) : (
+                            <select
+                                id="time"
+                                name="time"
+                                value={formData.time}
+                                onChange={handleChange}
+                                required={!advanceRequested}
+                                disabled={
+                                    !selectedSchedule ||
+                                    !selectedAppointmentType ||
+                                    loadingSlots ||
+                                    slots.length === 0
+                                }
+                            >
+                                <option value="">
+                                    {loadingSlots
+                                        ? 'Loading time slots…'
+                                        : 'Choose an available time'}
+                                </option>
+
+                                {slots.map(slot => (
+                                    <option
+                                        key={`${slot.schedule_id}-${slot.time}`}
+                                        value={slot.time}
+                                    >
+                                        {timeValue(slot.time)}
+                                        {slot.remaining_capacity < selectedAppointmentType.capacity_per_slot
+                                            ? ` (${slot.remaining_capacity} spaces left)`
+                                            : ''}
+                                    </option>
+                                ))}
+                            </select>
+                        )}
                     </div>
 
                     {/* Always available, even when schedules or slots are unavailable. */}

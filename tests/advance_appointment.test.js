@@ -291,3 +291,76 @@ test('advance requests are visible to staff distinctly in the review list', asyn
     assert.equal(target.additional_information.request_kind, 'advance');
     assert.equal(target.student_email, 'adv-student@example.test');
 });
+
+test('booking against an unavailable schedule is saved as pending, not rejected', async () => {
+    const unavailableSchedule = (await pool.query(
+        `INSERT INTO staff_schedules (user_id, available_date, start_time, end_time, is_available)
+         VALUES ($1,$2,'08:00','10:00',FALSE) RETURNING id`, [ids.staffA, DATE_A])).rows[0].id;
+
+    const res = await call('POST', '/api/appointments', {
+        token: tokens.student,
+        body: {
+            date: DATE_A, time: '08:30', reason: 'Unavailable-schedule request', schedule_id: unavailableSchedule,
+            appointment_type_id: ids.typeId, additional_information: {}, consent,
+            profession_acknowledgment: fallbackAck
+        }
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.data));
+    assert.equal(res.data.appointment.status, 'pending', 'unavailable-schedule requests require clinic review');
+    assert.equal(res.data.appointment.schedule_id, unavailableSchedule, 'requested schedule is saved');
+    assert.equal(res.data.appointment.additional_information.request_kind, 'unavailable_schedule');
+    assert.equal(String(res.data.appointment.appointment_time).slice(0, 5), '08:30', 'requested time is saved');
+    ids.unavailableScheduleRequest = res.data.appointment.id;
+
+    // Visible in the staff review list.
+    const list = await call('GET', '/api/admin/appointments', { token: tokens.staffA });
+    assert.equal(list.status, 200);
+    const seen = list.data.find(item => item.id === ids.unavailableScheduleRequest);
+    assert.ok(seen, 'pending unavailable-schedule request appears in admin list');
+    assert.equal(seen.status, 'pending');
+
+    // Staff still cannot confirm into an unavailable schedule.
+    const confirm = await patchStatus(ids.unavailableScheduleRequest, { status: 'confirmed' }, tokens.staffA);
+    assert.equal(confirm.status, 409);
+
+    // Staff can refuse it with a reason.
+    const refused = await patchStatus(ids.unavailableScheduleRequest, { status: 'rejected', reason: 'Schedule unavailable' }, tokens.staffA);
+    assert.equal(refused.status, 200);
+});
+
+test('booking outside the schedule window or on a mismatched date is saved as pending', async () => {
+    const outsideWindow = await call('POST', '/api/appointments', {
+        token: tokens.student,
+        body: {
+            date: DATE_A, time: '11:00', reason: 'Outside window request', schedule_id: ids.scheduleA,
+            appointment_type_id: ids.typeId, additional_information: {}, consent,
+            profession_acknowledgment: fallbackAck
+        }
+    });
+    assert.equal(outsideWindow.status, 201, JSON.stringify(outsideWindow.data));
+    assert.equal(outsideWindow.data.appointment.status, 'pending');
+    assert.equal(outsideWindow.data.appointment.schedule_id, ids.scheduleA);
+
+    const wrongDate = await call('POST', '/api/appointments', {
+        token: tokens.student,
+        body: {
+            date: DATE_FREE, time: '08:30', reason: 'Wrong-date request', schedule_id: ids.scheduleA,
+            appointment_type_id: ids.typeId, additional_information: {}, consent,
+            profession_acknowledgment: fallbackAck
+        }
+    });
+    assert.equal(wrongDate.status, 201, JSON.stringify(wrongDate.data));
+    assert.equal(wrongDate.data.appointment.status, 'pending');
+});
+
+test('booking with a nonexistent schedule_id is still rejected', async () => {
+    const res = await call('POST', '/api/appointments', {
+        token: tokens.student,
+        body: {
+            date: DATE_A, time: '08:30', reason: 'Bogus schedule', schedule_id: 999999,
+            appointment_type_id: ids.typeId, additional_information: {}, consent,
+            profession_acknowledgment: fallbackAck
+        }
+    });
+    assert.equal(res.status, 400);
+});
