@@ -338,6 +338,11 @@ export default function BookAppointment({ embedded = false } = {}) {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        console.log('[BOOKING] Submit handler reached');
+console.log('[BOOKING] Form data:', formData);
+console.log('[BOOKING] Selected type:', selectedAppointmentType);
+console.log('[BOOKING] Selected schedule:', selectedSchedule);
+console.log('[BOOKING] Consent acknowledged:', consentAcknowledged);
         setFeedback({ error: '', success: '' });
         if (!reviewing) {
             // Profession disclaimer confirmation comes first: accepting it
@@ -379,6 +384,7 @@ export default function BookAppointment({ embedded = false } = {}) {
             const professionAcknowledgment = professionTemplate
                 ? { version: professionTemplate.version, acknowledged: professionAcknowledged }
                 : undefined;
+                console.log('[BOOKING] Sending appointment API request');
             const res = await apiFetch(advanceRequested ? '/api/appointments/advance' : '/api/appointments', {
                 method: 'POST',
                 headers: {
