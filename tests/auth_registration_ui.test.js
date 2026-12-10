@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const registrationPage = await readFile(new URL('../src/pages/auth/register.jsx', import.meta.url), 'utf8');
-const landingPage = await readFile(new URL('../src/pages/landingpage/LandingPage.jsx', import.meta.url), 'utf8');
-const loginPage = await readFile(new URL('../src/pages/auth/login.jsx', import.meta.url), 'utf8');
-const profilePage = await readFile(new URL('../src/pages/student/Profile.jsx', import.meta.url), 'utf8');
-const appRoutes = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
+const registrationPage = await readFile(new URL('../frontend/src/pages/auth/register.jsx', import.meta.url), 'utf8');
+const landingPage = await readFile(new URL('../frontend/src/pages/landingpage/LandingPage.jsx', import.meta.url), 'utf8');
+const loginPage = await readFile(new URL('../frontend/src/pages/auth/login.jsx', import.meta.url), 'utf8');
+const profilePage = await readFile(new URL('../frontend/src/pages/student/Profile.jsx', import.meta.url), 'utf8');
+const appRoutes = await readFile(new URL('../frontend/src/App.jsx', import.meta.url), 'utf8');
 
 test('registration signs in with the server response instead of redirecting to email verification', () => {
     const handler = registrationPage.split('const handleSubmit')[1].split('    return (')[0];

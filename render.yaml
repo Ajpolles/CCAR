@@ -1,0 +1,52 @@
+# Render blueprint for the CCAR backend.
+# Apply via Render Dashboard -> New -> Blueprint, pointing at this repo.
+# Secrets marked sync:false are prompted for once at creation and must be
+# supplied by you; they are never committed here. After creating the
+# service, set VITE_API_URL on the Vercel frontend to this service's URL
+# (e.g. https://ccar-backend.onrender.com) and redeploy the frontend.
+#
+# Database: either set DATABASE_URL (connection string from your Postgres
+# provider / a Render Postgres database you create and link) OR fill in the
+# discrete DB_* variables below. If DATABASE_URL is set it takes precedence.
+# Hosted databases need DB_SSL=true (or sslmode=require in DATABASE_URL);
+# see backend/.env.example.
+services:
+  - type: web
+    name: ccar-backend
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      # PORT is assigned by Render automatically; do not set it here.
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "5432"
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_SSL
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      # Comma-separated browser origins allowed by CORS: your Vercel
+      # production domain (and custom domain, if any). Localhost is only
+      # needed for local development.
+      - key: CORS_ORIGIN
+        sync: false
+      # Public frontend URL used in password-reset email links.
+      - key: APP_BASE_URL
+        sync: false
+      - key: NOTIFICATION_EMAIL_ENABLED
+        value: "false"

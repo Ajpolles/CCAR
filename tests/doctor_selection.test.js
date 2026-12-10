@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { canonicalSpecialty, suggestSpecialties } from '../src/components/specialtyUtils.js';
+import { canonicalSpecialty, suggestSpecialties } from '../frontend/src/components/specialtyUtils.js';
 
 test('staff positions map to canonical specialties', () => {
     assert.equal(canonicalSpecialty('Dentist'), 'Dentistry');

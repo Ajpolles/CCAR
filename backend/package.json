@@ -1,0 +1,23 @@
+{
+  "name": "ccar-backend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "CCAR clinic appointment backend (Express + PostgreSQL). Deployed on Render.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.8",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^10.6.4",
+    "pg": "^8.23.1"
+  }
+}

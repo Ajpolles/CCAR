@@ -27,9 +27,18 @@ dotenv.config({ path: path.join(__dirname, '.env') });
 const { Pool } = pg;
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
+const HOST = process.env.HOST || '0.0.0.0';
 const JWT_SECRET = process.env.JWT_SECRET;
 
-const requiredEnv = ['DB_USER', 'DB_HOST', 'DB_NAME', 'DB_PASSWORD', 'JWT_SECRET'];
+// Database can be configured either with a single DATABASE_URL (what hosted
+// providers such as Render/Neon/Supabase supply) or with discrete DB_*
+// variables (typical for a local PostgreSQL). DATABASE_URL takes precedence.
+const DATABASE_URL = process.env.DATABASE_URL?.trim() || null;
+const hasDatabaseUrl = Boolean(DATABASE_URL);
+
+const requiredEnv = hasDatabaseUrl
+    ? ['JWT_SECRET']
+    : ['DB_USER', 'DB_HOST', 'DB_NAME', 'DB_PASSWORD', 'JWT_SECRET'];
 const missingEnv = requiredEnv.filter(name => !process.env[name]?.trim());
 if (missingEnv.length) {
     throw new Error(`Missing required environment variables: ${missingEnv.join(', ')} (see backend/.env.example)`);
@@ -41,14 +50,31 @@ if (JWT_SECRET.trim().length < 32) {
 
 const corsOrigins = (
     process.env.CORS_ORIGIN ||
-    'http://localhost:5173,https://ccar-navy.vercel.app'
+    'http://localhost:5173,http://127.0.0.1:5173,https://ccar-navy.vercel.app'
 )
     .split(',')
-    .map(origin => origin.trim())
+    .map(origin => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
+// Vercel serves every preview deployment from its own
+// https://ccar-navy-<hash>.vercel.app host, which cannot be listed ahead of
+// time. That project's preview hosts are allowed by default (set
+// CORS_ALLOW_VERCEL_PREVIEWS=false to opt out). This is a narrow
+// project-specific pattern, never a wildcard origin.
+const allowVercelPreviews = process.env.CORS_ALLOW_VERCEL_PREVIEWS !== 'false';
+const vercelPreviewOrigin = /^https:\/\/ccar-navy(-[a-z0-9-]+)*\.vercel\.app$/;
+
 app.use(cors({
-    origin: corsOrigins,
+    origin: (origin, callback) => {
+        if (!origin
+            || corsOrigins.includes(origin)
+            || (allowVercelPreviews && vercelPreviewOrigin.test(origin))) {
+            return callback(null, true);
+        }
+        // Not an error: the request proceeds without CORS headers and the
+        // browser blocks the caller from reading the response.
+        return callback(null, false);
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
@@ -66,14 +92,62 @@ app.use((error, req, res, next) => {
     return next(error);
 });
 
+// SSL is on automatically for non-local database hosts (hosted providers
+// require it) and off for local ones. Override explicitly with DB_SSL:
+//   DB_SSL=false  -> never use SSL (local Docker Compose databases, e.g.)
+//   DB_SSL=true   -> always use SSL; add DB_SSL_REJECT_UNAUTHORIZED=false for
+//                    providers whose certificate chain node cannot verify.
+// An sslmode parameter in DATABASE_URL is honoured when DB_SSL is unset.
+const resolveDatabaseSsl = () => {
+    const mode = process.env.DB_SSL?.trim().toLowerCase();
+    const rejectUnauthorized = process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true';
+
+    if (mode) {
+        if (['false', 'disable', 'disabled', 'off', '0'].includes(mode)) return false;
+        if (['true', 'require', 'required', 'on', '1'].includes(mode)) return { rejectUnauthorized };
+        console.warn(`Ignoring unrecognised DB_SSL value "${process.env.DB_SSL}"; falling back to automatic detection.`);
+    }
+
+    let hostname = null;
+    let sslmode = null;
+    if (hasDatabaseUrl) {
+        try {
+            const url = new URL(DATABASE_URL);
+            hostname = url.hostname;
+            sslmode = url.searchParams.get('sslmode')?.toLowerCase();
+        } catch {
+            console.warn('DATABASE_URL is not a valid URL; PostgreSQL will report the underlying error on connect.');
+        }
+    } else {
+        hostname = process.env.DB_HOST;
+    }
+
+    if (sslmode === 'disable') return false;
+    if (sslmode === 'verify-ca' || sslmode === 'verify-full') return { rejectUnauthorized: true };
+    if (sslmode === 'require' || sslmode === 'prefer') return { rejectUnauthorized };
+
+    const isLocalHost = !hostname
+        || ['localhost', '127.0.0.1', '::1'].includes(hostname.toLowerCase())
+        || hostname.toLowerCase().endsWith('.local');
+    return isLocalHost ? false : { rejectUnauthorized };
+};
+
+// One shared pool for the process lifetime (never per-request). Sizes and
+// timeouts are env-tunable for hosted deployments.
 const pool = new Pool({
-    user: process.env.DB_USER,
-    host: process.env.DB_HOST,
-    database: process.env.DB_NAME,
-    password: process.env.DB_PASSWORD,
-    port: Number(process.env.DB_PORT) || 5432,
-    connectionTimeoutMillis: 10000,
-    idleTimeoutMillis: 30000,
+    ...(hasDatabaseUrl
+        ? { connectionString: DATABASE_URL }
+        : {
+            user: process.env.DB_USER,
+            host: process.env.DB_HOST,
+            database: process.env.DB_NAME,
+            password: process.env.DB_PASSWORD,
+            port: Number(process.env.DB_PORT) || 5432
+        }),
+    ssl: resolveDatabaseSsl(),
+    max: Number(process.env.DB_POOL_MAX) || 10,
+    connectionTimeoutMillis: Number(process.env.DB_CONNECTION_TIMEOUT_MS) || 10000,
+    idleTimeoutMillis: Number(process.env.DB_IDLE_TIMEOUT_MS) || 30000,
     query_timeout: 30000
 });
 pool.on('error', (error) => {
@@ -304,7 +378,10 @@ app.get('/api/health', async (req, res) => {
             database: result.rows[0].database
         });
     } catch (error) {
-        handleError(res, 'Database health check', error);
+        // 503 (not the generic 500 payload) lets platform health checks such
+        // as Render's distinguish "process up, database down".
+        console.error('Database health check:', error.message);
+        res.status(503).json({ status: 'error', database: 'unreachable' });
     }
 });
 
@@ -4983,11 +5060,34 @@ app.use('/api', (req, res) => {
 // START SERVER
 // ========================================
 
+const waitForDatabase = async () => {
+    const maxAttempts = Number(process.env.DB_CONNECT_RETRIES) || 5;
+    let lastError;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            await pool.query('SELECT 1');
+            return;
+        } catch (error) {
+            lastError = error;
+            if (attempt < maxAttempts) {
+                const delayMs = Math.min(1000 * 2 ** (attempt - 1), 10000);
+                console.error(
+                    `PostgreSQL connection attempt ${attempt}/${maxAttempts} failed (${error.message}); retrying in ${delayMs}ms...`
+                );
+                await new Promise(resolve => setTimeout(resolve, delayMs));
+            }
+        }
+    }
+
+    throw lastError;
+};
+
 try {
-    await pool.query('SELECT 1');
+    await waitForDatabase();
 
     console.log(
-        `PostgreSQL connection successful: ${process.env.DB_NAME}`
+        `PostgreSQL connection successful: ${hasDatabaseUrl ? '(DATABASE_URL)' : `${process.env.DB_HOST}:${process.env.DB_PORT || 5432}/${process.env.DB_NAME}`}`
     );
 
     if (process.env.NOTIFICATION_EMAIL_ENABLED === 'true' && !isNotificationEmailEnabled()) {
@@ -5001,11 +5101,24 @@ try {
     void processAppointmentAutomations();
     void processNotificationEmailOutbox();
 
-    app.listen(PORT, () => {
-        console.log(
-            `CCARS Backend running on http://localhost:${PORT}`
-        );
+    // Bind explicitly to 0.0.0.0 (Render requires this; HOST overrides).
+    const server = app.listen(PORT, HOST, () => {
+        console.log(`CCARS Backend running on ${HOST}:${PORT}`);
     });
+
+    // Drain HTTP connections and end the pool on SIGTERM/SIGINT (deploys and
+    // restarts) instead of dropping in-flight requests.
+    const shutdown = (signal) => {
+        console.log(`Received ${signal}; shutting down...`);
+        const forceExit = setTimeout(() => process.exit(1), 10000);
+        forceExit.unref();
+        server.close(async () => {
+            await pool.end().catch(() => {});
+            process.exit(0);
+        });
+    };
+    process.on('SIGTERM', () => shutdown('SIGTERM'));
+    process.on('SIGINT', () => shutdown('SIGINT'));
 } catch (error) {
     console.error(
         'PostgreSQL connection failed:',

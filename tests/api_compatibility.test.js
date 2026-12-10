@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-const superAdminPage = await readFile(new URL('../src/pages/superadmin/SuperAdminDashboard.jsx', import.meta.url), 'utf8');
-const manageAppointments = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
-const adminDashboard = await readFile(new URL('../src/pages/admin/adminDashboard.jsx', import.meta.url), 'utf8');
-const bookAppointment = await readFile(new URL('../src/pages/student/BookAppointment.jsx', import.meta.url), 'utf8');
-const apiService = await readFile(new URL('../src/services/api.js', import.meta.url), 'utf8');
-const viteConfig = await readFile(new URL('../vite.config.js', import.meta.url), 'utf8');
-const studentDashboard = await readFile(new URL('../src/pages/student/Dashboard.jsx', import.meta.url), 'utf8');
+const superAdminPage = await readFile(new URL('../frontend/src/pages/superadmin/SuperAdminDashboard.jsx', import.meta.url), 'utf8');
+const manageAppointments = await readFile(new URL('../frontend/src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
+const adminDashboard = await readFile(new URL('../frontend/src/pages/admin/adminDashboard.jsx', import.meta.url), 'utf8');
+const bookAppointment = await readFile(new URL('../frontend/src/pages/student/BookAppointment.jsx', import.meta.url), 'utf8');
+const apiService = await readFile(new URL('../frontend/src/services/api.js', import.meta.url), 'utf8');
+const viteConfig = await readFile(new URL('../frontend/vite.config.js', import.meta.url), 'utf8');
+const studentDashboard = await readFile(new URL('../frontend/src/pages/student/Dashboard.jsx', import.meta.url), 'utf8');
 const server = await readFile(new URL('../backend/server.js', import.meta.url), 'utf8');
 const backendEnvExample = await readFile(new URL('../backend/.env.example', import.meta.url), 'utf8');
 const frontendEnvExample = await readFile(new URL('../.env.example', import.meta.url), 'utf8');
@@ -56,7 +56,7 @@ test('student dashboard surfaces booking, next step, and notifications', async (
     assert.ok(studentDashboard.includes('Notifications'));
     assert.ok(studentDashboard.includes('pending request'));
     assert.ok(studentDashboard.includes('specialtyShortcuts'));
-    const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const studentLayout = await readFile(new URL('../frontend/src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
     assert.ok(studentLayout.includes('TopNavigation'));
     assert.ok(studentLayout.includes('Find Doctors'));
     assert.ok(studentLayout.includes('My Health Records'));
@@ -66,7 +66,7 @@ test('student dashboard surfaces booking, next step, and notifications', async (
 
 test('advance appointment request is offered in booking and labelled for staff', async () => {
     const server = await readFile(new URL('../backend/server.js', import.meta.url), 'utf8');
-    const manageAppointments = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
+    const manageAppointments = await readFile(new URL('../frontend/src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
     assert.ok(bookAppointment.includes('Advance Appointment Request — Not Yet Confirmed'));
     assert.ok(bookAppointment.includes("'/api/appointments/advance'") || bookAppointment.includes('"/api/appointments/advance"') || bookAppointment.includes('/api/appointments/advance'));
     assert.ok(bookAppointment.includes('noSlotsForDate'));
@@ -94,8 +94,8 @@ test('API base URL normalization and Vite proxy prevent /api 404s', () => {
 
 test('complete workflow surfaces: upload, filters, dashboard stats, history, cancel reason', async () => {
     const server = await readFile(new URL('../backend/server.js', import.meta.url), 'utf8');
-    const manageAppointments = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
-    const adminDashboard = await readFile(new URL('../src/pages/admin/adminDashboard.jsx', import.meta.url), 'utf8');
+    const manageAppointments = await readFile(new URL('../frontend/src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
+    const adminDashboard = await readFile(new URL('../frontend/src/pages/admin/adminDashboard.jsx', import.meta.url), 'utf8');
     assert.ok(server.includes("'/api/student/documents'"));
     assert.ok(server.includes("'/api/admin/appointments/:id/consent'"));
     assert.ok(bookAppointment.includes('/api/student/documents'));
@@ -112,15 +112,15 @@ test('complete workflow surfaces: upload, filters, dashboard stats, history, can
 });
 
 test('appointment calendars use real endpoints and are routed for both roles', async () => {
-    const appJsx = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-    const studentCalendar = await readFile(new URL('../src/pages/student/Calendar.jsx', import.meta.url), 'utf8');
-    const doctorCalendar = await readFile(new URL('../src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
-    const calendarCss = await readFile(new URL('../src/components/AppointmentCalendar.css', import.meta.url), 'utf8');
+    const appJsx = await readFile(new URL('../frontend/src/App.jsx', import.meta.url), 'utf8');
+    const studentCalendar = await readFile(new URL('../frontend/src/pages/student/Calendar.jsx', import.meta.url), 'utf8');
+    const doctorCalendar = await readFile(new URL('../frontend/src/pages/admin/DoctorCalendar.jsx', import.meta.url), 'utf8');
+    const calendarCss = await readFile(new URL('../frontend/src/components/AppointmentCalendar.css', import.meta.url), 'utf8');
     const clinicalPrivacy = await readFile(new URL('../backend/clinicalPrivacy.js', import.meta.url), 'utf8');
     assert.ok(appJsx.includes('/student/calendar'));
     assert.ok(appJsx.includes('/admin/calendar'));
-    const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
-    const adminLayout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    const studentLayout = await readFile(new URL('../frontend/src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const adminLayout = await readFile(new URL('../frontend/src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
     assert.ok(studentLayout.includes("to: '/student/appointments'"), 'student TopNavigation Appointments item must match the registered route');
     assert.equal(adminLayout.includes('My Schedule'), false, 'My Schedule nav item renamed to Appointments');
     assert.ok(adminLayout.includes("to: '/admin/appointments'"), 'staff TopNavigation Appointments item must match the unified route');
@@ -153,7 +153,7 @@ test('appointment calendars use real endpoints and are routed for both roles', a
     assert.ok(calendarCss.includes('.cc-event--available'));
     assert.ok(calendarCss.includes('.cc-event--advance'));
     assert.ok(calendarCss.includes('overflow: visible'));
-    const calendarJsx = await readFile(new URL('../src/components/AppointmentCalendar.jsx', import.meta.url), 'utf8');
+    const calendarJsx = await readFile(new URL('../frontend/src/components/AppointmentCalendar.jsx', import.meta.url), 'utf8');
     assert.ok(calendarJsx.includes('contentHeight'), 'event cards must grow to fit their text instead of clipping');
     assert.ok(clinicalPrivacy.includes('duration_minutes AS duration_minutes'));
     // No hardcoded sample people from the reference screenshot.
@@ -164,10 +164,10 @@ test('appointment calendars use real endpoints and are routed for both roles', a
 });
 
 test('unified appointments page embeds doctors, booking, and calendar; old routes redirect', async () => {
-    const unified = await readFile(new URL('../src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
+    const unified = await readFile(new URL('../frontend/src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
     const server = await readFile(new URL('../backend/server.js', import.meta.url), 'utf8');
-    const appJsx = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-    const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const appJsx = await readFile(new URL('../frontend/src/App.jsx', import.meta.url), 'utf8');
+    const studentLayout = await readFile(new URL('../frontend/src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
     assert.ok(unified.includes("apiFetch('/api/doctors'"));
     assert.ok(unified.includes('Book Appointment'));
     assert.ok(unified.includes('Describe your concern'));
@@ -183,7 +183,7 @@ test('unified appointments page embeds doctors, booking, and calendar; old route
     assert.ok(unified.includes('doc-iconbtn'));
     // Booking opens as a modal popup over the doctor page, not inline below it.
     assert.ok(unified.includes('doc-modal-overlay'));
-    const appointmentsCss = await readFile(new URL('../src/pages/student/Appointments.css', import.meta.url), 'utf8');
+    const appointmentsCss = await readFile(new URL('../frontend/src/pages/student/Appointments.css', import.meta.url), 'utf8');
     assert.ok(appointmentsCss.includes('scrollbar-gutter: stable'));
     assert.ok(appointmentsCss.includes('.doc-modal-body .submit-btn'));
     assert.ok(appointmentsCss.includes('justify-content: center'));
@@ -212,8 +212,8 @@ test('unified appointments page embeds doctors, booking, and calendar; old route
 });
 
 test('standalone Book Appointments page is retired in favour of the unified page', async () => {
-    const appJsx = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-    const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const appJsx = await readFile(new URL('../frontend/src/App.jsx', import.meta.url), 'utf8');
+    const studentLayout = await readFile(new URL('../frontend/src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
     assert.equal(appJsx.includes('element={<BookAppointment />}'), false);
     assert.ok(appJsx.includes('path="/student/book-appointment" element={<BookAppointmentRedirect />}'));
     assert.equal(studentLayout.includes('to="/student/book-appointment"'), false);
@@ -222,22 +222,22 @@ test('standalone Book Appointments page is retired in favour of the unified page
 });
 
 test('waitlist section removed from the student page (backend waitlist untouched)', async () => {
-    const appJsx = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-    const studentLayout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
-    const unified = await readFile(new URL('../src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
+    const appJsx = await readFile(new URL('../frontend/src/App.jsx', import.meta.url), 'utf8');
+    const studentLayout = await readFile(new URL('../frontend/src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const unified = await readFile(new URL('../frontend/src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
     assert.equal(appJsx.includes('element={<Waitlist />}'), false);
     assert.ok(appJsx.includes('path="/student/waitlist" element={<Navigate to="/student/appointments?tab=schedule"'));
     assert.equal(studentLayout.includes('to="/student/waitlist"'), false);
     assert.equal(unified.includes('WaitlistSection'), false, 'waitlist section no longer rendered on the student page');
     assert.equal(unified.includes("from './Waitlist'"), false, 'waitlist component no longer imported');
     assert.ok(unified.includes('StudentCalendarPage'), 'My Schedule calendar itself remains');
-    await assert.rejects(readFile(new URL('../src/pages/student/Waitlist.jsx', import.meta.url), 'utf8'), 'student waitlist component-file removed');
+    await assert.rejects(readFile(new URL('../frontend/src/pages/student/Waitlist.jsx', import.meta.url), 'utf8'), 'student waitlist component-file removed');
     assert.ok(server.includes('/api/waitlist'), 'backend waitlist endpoints retained');
 });
 
 test('student header elements exist once, in the top bar only', async () => {
-    const layout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
-    const unified = await readFile(new URL('../src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
+    const layout = await readFile(new URL('../frontend/src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const unified = await readFile(new URL('../frontend/src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
     assert.ok(layout.includes('searchNode='), 'doctor search lives in the main top header');
     assert.ok(layout.includes('onNotifications='), 'notification bell lives in the main top header');
     assert.ok(layout.includes('onProfile='), 'user chip lives in the main top header');
@@ -248,9 +248,9 @@ test('student header elements exist once, in the top bar only', async () => {
 });
 
 test('no duplicate student search bars: only the Appointments doctor search remains', async () => {
-    const layout = await readFile(new URL('../src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
-    const unified = await readFile(new URL('../src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
-    const calendar = await readFile(new URL('../src/pages/student/Calendar.jsx', import.meta.url), 'utf8');
+    const layout = await readFile(new URL('../frontend/src/layouts/StudentLayout.jsx', import.meta.url), 'utf8');
+    const unified = await readFile(new URL('../frontend/src/pages/student/Appointments.jsx', import.meta.url), 'utf8');
+    const calendar = await readFile(new URL('../frontend/src/pages/student/Calendar.jsx', import.meta.url), 'utf8');
     assert.equal(layout.includes('student-topsearch'), false);
     assert.equal(layout.includes('submitSearch'), false);
     assert.ok(layout.includes('aria-label="Search doctors or specialists"'), 'doctor search lives in the top header');
@@ -259,17 +259,17 @@ test('no duplicate student search bars: only the Appointments doctor search rema
 });
 
 test('dashboards share the navigation design tokens (padding, accent, focus)', async () => {
-    const topNavCss = await readFile(new URL('../src/layouts/TopNavigation.css', import.meta.url), 'utf8');
-    const dashCss = await readFile(new URL('../src/pages/student/DashboardRefresh.css', import.meta.url), 'utf8');
+    const topNavCss = await readFile(new URL('../frontend/src/layouts/TopNavigation.css', import.meta.url), 'utf8');
+    const dashCss = await readFile(new URL('../frontend/src/pages/student/DashboardRefresh.css', import.meta.url), 'utf8');
     assert.ok(topNavCss.includes('.topnav-page.page-content { padding: 18px 18px 26px; }'));
     assert.ok(dashCss.includes('.dash-page .submit-btn { background: #2f9df4;'));
     assert.ok(dashCss.includes('.dash-card-head h3'));
 });
 
 test('staff pages share the student design tokens via StaffDesign.css', async () => {
-    const adminLayout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
-    const staffCss = await readFile(new URL('../src/layouts/StaffDesign.css', import.meta.url), 'utf8');
-    const patientCss = await readFile(new URL('../src/pages/admin/PatientRecords.css', import.meta.url), 'utf8');
+    const adminLayout = await readFile(new URL('../frontend/src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    const staffCss = await readFile(new URL('../frontend/src/layouts/StaffDesign.css', import.meta.url), 'utf8');
+    const patientCss = await readFile(new URL('../frontend/src/pages/admin/PatientRecords.css', import.meta.url), 'utf8');
     assert.ok(adminLayout.includes('StaffDesign.css'));
     assert.ok(staffCss.includes('.topnav-page .submit-btn'));
     assert.ok(staffCss.includes('#2f9df4'));
@@ -277,7 +277,7 @@ test('staff pages share the student design tokens via StaffDesign.css', async ()
 });
 
 test('clinic availability saves are duplicate-safe and token-styled', async () => {
-    const clinicPage = await readFile(new URL('../src/pages/admin/ManageClinicAvailability.jsx', import.meta.url), 'utf8');
+    const clinicPage = await readFile(new URL('../frontend/src/pages/admin/ManageClinicAvailability.jsx', import.meta.url), 'utf8');
     assert.ok(clinicPage.includes('clinic-availability-page'));
     assert.ok(clinicPage.includes('setSaving(true)'));
     assert.ok(clinicPage.includes('disabled={saving}'));
@@ -285,8 +285,8 @@ test('clinic availability saves are duplicate-safe and token-styled', async () =
 });
 
 test('staff shell is locked to the viewport with contained scrolling', async () => {
-    const staffCss = await readFile(new URL('../src/layouts/StaffDesign.css', import.meta.url), 'utf8');
-    const adminLayout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    const staffCss = await readFile(new URL('../frontend/src/layouts/StaffDesign.css', import.meta.url), 'utf8');
+    const adminLayout = await readFile(new URL('../frontend/src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
     assert.ok(adminLayout.includes('topnav-shell staff-shell'));
     assert.ok(staffCss.includes('height: 100dvh'));
     assert.ok(staffCss.includes('.staff-shell .topnav-page'));
@@ -294,21 +294,21 @@ test('staff shell is locked to the viewport with contained scrolling', async () 
 });
 
 test('staff Reports page removed (Super Admin keeps analytics); no staff links remain', async () => {
-    const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-    const layout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    const app = await readFile(new URL('../frontend/src/App.jsx', import.meta.url), 'utf8');
+    const layout = await readFile(new URL('../frontend/src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
     assert.equal(app.includes('AppointmentReports'), false, 'Reports component not routed for staff');
     assert.ok(app.includes('path="/admin/reports" element={<Navigate to="/admin/dashboard"'), 'old staff Reports URL redirects to dashboard');
     assert.equal(layout.includes("label: 'Reports'"), false, 'Reports gone from staff nav');
-    for (const rel of ['../src/pages/admin/adminDashboard.jsx', '../src/pages/admin/WaitingQueue.jsx', '../src/pages/admin/PatientRecords.jsx', '../src/pages/admin/ManageAppointmentTypes.jsx']) {
+    for (const rel of ['../frontend/src/pages/admin/adminDashboard.jsx', '../frontend/src/pages/admin/WaitingQueue.jsx', '../frontend/src/pages/admin/PatientRecords.jsx', '../frontend/src/pages/admin/ManageAppointmentTypes.jsx']) {
         const page = await readFile(new URL(rel, import.meta.url), 'utf8');
         assert.equal(page.includes('/admin/reports'), false, `${rel} must not link to staff reports`);
     }
 });
 
 test('staff nav drops Follow-ups and Schedules pages; Settings is functional', async () => {
-    const app = await readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
-    const layout = await readFile(new URL('../src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
-    const settings = await readFile(new URL('../src/pages/admin/StaffSettings.jsx', import.meta.url), 'utf8');
+    const app = await readFile(new URL('../frontend/src/App.jsx', import.meta.url), 'utf8');
+    const layout = await readFile(new URL('../frontend/src/layouts/AdminLayout.jsx', import.meta.url), 'utf8');
+    const settings = await readFile(new URL('../frontend/src/pages/admin/StaffSettings.jsx', import.meta.url), 'utf8');
 
     assert.equal(app.includes('ManageSchedules'), false, 'Schedules page component must not be routed');
     assert.equal(app.includes('ManageFollowUps'), false, 'Follow-up page component must not be routed');
@@ -338,7 +338,7 @@ test('staff nav drops Follow-ups and Schedules pages; Settings is functional', a
 });
 
 test('clinic availability keeps only schedules and exceptions; policies moved or removed', async () => {
-    const clinicPage = await readFile(new URL('../src/pages/admin/ManageClinicAvailability.jsx', import.meta.url), 'utf8');
+    const clinicPage = await readFile(new URL('../frontend/src/pages/admin/ManageClinicAvailability.jsx', import.meta.url), 'utf8');
     for (const removed of ['Weekly clinic hours', 'Student self check-in policy', 'Appointment booking and reminder policy', 'Appointment disclaimer and consent', 'Profession-specific disclaimers', '/api/admin/clinic-hours', '/api/admin/attendance-policy', '/api/admin/appointment-policy', '/api/admin/appointment-consent', '/api/admin/profession-disclaimers']) {
         assert.equal(clinicPage.includes(removed), false, `Clinic Availability must not contain ${removed}`);
     }
@@ -357,14 +357,14 @@ test('clinic availability keeps only schedules and exceptions; policies moved or
 test('specified pages use system blue, not decorative teal/light-green accents', async () => {
     const decorativeGreens = ['#def3e4', '#e6fbf7', '#12b5a5', '#0b6e63', '#1e9e57', '#177245', '#3aa564', '#1e4d31', '#3d7a56'];
     for (const rel of [
-        '../src/pages/student/Appointments.css',
-        '../src/components/AppointmentCalendar.css',
-        '../src/pages/admin/PatientRecords.css',
-        '../src/pages/admin/PatientRecords.jsx',
-        '../src/pages/admin/WaitingQueue.css',
-        '../src/pages/admin/WaitingQueue.jsx',
-        '../src/pages/admin/AppointmentTypes.css',
-        '../src/pages/admin/ClinicAvailability.css'
+        '../frontend/src/pages/student/Appointments.css',
+        '../frontend/src/components/AppointmentCalendar.css',
+        '../frontend/src/pages/admin/PatientRecords.css',
+        '../frontend/src/pages/admin/PatientRecords.jsx',
+        '../frontend/src/pages/admin/WaitingQueue.css',
+        '../frontend/src/pages/admin/WaitingQueue.jsx',
+        '../frontend/src/pages/admin/AppointmentTypes.css',
+        '../frontend/src/pages/admin/ClinicAvailability.css'
     ]) {
         const page = await readFile(new URL(rel, import.meta.url), 'utf8');
         for (const hex of decorativeGreens) {
@@ -376,16 +376,16 @@ test('specified pages use system blue, not decorative teal/light-green accents',
 });
 
 test('all time displays use the shared 12-hour formatter; time inputs are en-US', async () => {
-    const util = await readFile(new URL('../src/utils/timeFormat.js', import.meta.url), 'utf8');
+    const util = await readFile(new URL('../frontend/src/utils/timeFormat.js', import.meta.url), 'utf8');
     assert.ok(util.includes('formatTime12'));
     assert.ok(util.includes('formatMinutes12'));
     for (const rel of [
-        '../src/pages/student/BookAppointment.jsx',
-        '../src/pages/student/Calendar.jsx',
-        '../src/pages/student/Dashboard.jsx',
-        '../src/pages/student/Appointments.jsx',
-        '../src/pages/admin/DoctorCalendar.jsx',
-        '../src/pages/admin/ManageClinicAvailability.jsx'
+        '../frontend/src/pages/student/BookAppointment.jsx',
+        '../frontend/src/pages/student/Calendar.jsx',
+        '../frontend/src/pages/student/Dashboard.jsx',
+        '../frontend/src/pages/student/Appointments.jsx',
+        '../frontend/src/pages/admin/DoctorCalendar.jsx',
+        '../frontend/src/pages/admin/ManageClinicAvailability.jsx'
     ]) {
         const page = await readFile(new URL(rel, import.meta.url), 'utf8');
         assert.ok(page.includes("from '../../utils/timeFormat'") || page.includes('from "../../utils/timeFormat"'), `${rel} imports the shared 12-hour formatter`);
@@ -393,7 +393,7 @@ test('all time displays use the shared 12-hour formatter; time inputs are en-US'
 });
 
 test('appointment type form omits advanced fields and keeps a compact single row', async () => {
-    const page = await readFile(new URL('../src/pages/admin/ManageAppointmentTypes.jsx', import.meta.url), 'utf8');
+    const page = await readFile(new URL('../frontend/src/pages/admin/ManageAppointmentTypes.jsx', import.meta.url), 'utf8');
     for (const removed of ['Required information fields (comma separated)', 'Allowed weekdays', 'Bookable within (days)', 'Allowed staff IDs (comma separated)', 'Scheduling restrictions (JSON)', 'scheduling_restrictions_text', 'required_information_text']) {
         assert.equal(page.includes(removed), false, `form should not render ${removed}`);
     }
