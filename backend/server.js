@@ -2539,13 +2539,19 @@ app.patch(
             let assignedTime = existing.rows[0].appointment_time
                 ? String(existing.rows[0].appointment_time).slice(0, 5)
                 : (isValidTime(appointment_time) ? appointment_time : null);
-            if (previousStatus === 'pending' && nextStatus === 'confirmed' && (!assignedScheduleId || !assignedTime)) {
+            // Set during confirmation below: staff acceptance always
+            // succeeds against an assigned schedule by auto-adjusting the
+            // appointment date (and, when needed, the time) to that
+            // schedule instead of rejecting on a mismatch.
+            let confirmedDate = null;
+            let confirmedTime = assignedTime;
+            if (previousStatus === 'pending' && nextStatus === 'confirmed' && !assignedScheduleId) {
                 if (accountIdIsValid(String(schedule_id ?? ''))) {
                     assignedScheduleId = Number(schedule_id);
                 }
-                if (!assignedScheduleId || !assignedTime) {
+                if (!assignedScheduleId) {
                     await client.query('ROLLBACK');
-                    return res.status(409).json({ error: 'Assign a clinic schedule and time before confirming this request, or propose an alternative time' });
+                    return res.status(409).json({ error: 'Assign a clinic schedule before confirming this request, or propose an alternative time' });
                 }
             }
             if (previousStatus === 'pending' && nextStatus === 'confirmed') {
@@ -2555,59 +2561,100 @@ app.patch(
                             t.duration_minutes, t.capacity_per_slot, ss.user_id AS staff_id,
                             ss.available_date::text AS schedule_date,
                             ss.start_time::text AS start_time, ss.end_time::text AS end_time, ss.is_available,
+                            ss.weekday, ss.is_recurring,
                             t.scheduling_restrictions
                      FROM appointments a JOIN appointment_types t ON t.id=a.appointment_type_id
                      JOIN staff_schedules ss ON ss.id=COALESCE(a.schedule_id, $2::int) WHERE a.id=$1 FOR UPDATE OF ss`, [existing.rows[0].id, assignedScheduleId]
                 );
                 const slot = booking.rows[0];
-                if (slot && !existing.rows[0].schedule_id && slot.schedule_date !== slot.appointment_date) {
-                    await client.query('ROLLBACK');
-                    return res.status(409).json({ error: 'The selected schedule is not on the requested date. Propose an alternative time instead' });
-                }
-                const isFutureDate = slot ? await client.query('SELECT $1::date>=CURRENT_DATE AS valid', [slot.appointment_date]) : null;
-                if (!slot?.is_available || !isFutureDate?.rows[0]?.valid) {
+                if (!slot) {
                     await client.query('ROLLBACK');
                     return res.status(409).json({ error: 'The appointment schedule is no longer available' });
                 }
                 const { rows: todayRows } = await client.query('SELECT CURRENT_DATE::text AS today');
+                const today = todayRows[0].today;
+
+                // Auto-adjust the date to the assigned schedule: a specific
+                // schedule moves the appointment to its date; a recurring
+                // schedule moves it to the next matching weekday (never
+                // before the requested date, never before today).
+                const parseDateOnly = value => {
+                    const [y, m, d] = String(value).slice(0, 10).split('-').map(Number);
+                    return new Date(Date.UTC(y, m - 1, d));
+                };
+                const formatDateOnly = dateObj => dateObj.toISOString().slice(0, 10);
+                let adjustedDate = slot.appointment_date;
+                if (slot.is_recurring === true) {
+                    const targetWeekday = Number(slot.weekday);
+                    const cursor = parseDateOnly(slot.appointment_date);
+                    cursor.setUTCDate(cursor.getUTCDate() + ((targetWeekday - cursor.getUTCDay() + 7) % 7));
+                    while (formatDateOnly(cursor) < today) cursor.setUTCDate(cursor.getUTCDate() + 7);
+                    adjustedDate = formatDateOnly(cursor);
+                } else if (slot.schedule_date) {
+                    adjustedDate = slot.schedule_date;
+                }
+                if (adjustedDate < today) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: 'The assigned clinic schedule is in the past. Choose an upcoming schedule' });
+                }
+                confirmedDate = adjustedDate;
+
                 const restrictionError = scheduleRestrictionError(slot.scheduling_restrictions, {
-                    date: slot.appointment_date, staffId: slot.staff_id, today: todayRows[0].today
+                    date: adjustedDate, staffId: slot.staff_id, today
                 });
                 if (restrictionError) {
                     await client.query('ROLLBACK');
                     return res.status(409).json({ error: restrictionError });
                 }
-                const slotTime = slot.appointment_time ? String(slot.appointment_time).slice(0, 5) : assignedTime;
-                const start = timeToSeconds(slotTime);
-                const duration = slot.duration_minutes * 60;
-                if (start < timeToSeconds(slot.start_time) || start + duration > timeToSeconds(slot.end_time)
-                    || (start - timeToSeconds(slot.start_time)) % duration !== 0
-                    || !await validateClinicWindow(client, slot.appointment_date, slotTime, formatTime(start + duration), true)) {
-                    await client.query('ROLLBACK');
-                    return res.status(409).json({ error: 'The appointment time no longer fits the active clinic schedule' });
+
+                // Auto-adjust the time to the nearest available grid slot
+                // on the assigned schedule (this also assigns the first
+                // slot for flexible-time requests with no time yet).
+                const durationSeconds = slot.duration_minutes * 60;
+                const windowStart = timeToSeconds(slot.start_time);
+                const windowEnd = timeToSeconds(slot.end_time);
+                const requestedSeconds = assignedTime ? timeToSeconds(assignedTime) : windowStart;
+                const candidates = [];
+                for (let t = windowStart; t + durationSeconds <= windowEnd; t += durationSeconds) {
+                    candidates.push(t);
                 }
+                candidates.sort((a, b) => (Math.abs(a - requestedSeconds) - Math.abs(b - requestedSeconds)) || (a - b));
+
                 const exception = await client.query(
                     `SELECT start_time::text AS start_time, end_time::text AS end_time FROM staff_schedule_exceptions
                      WHERE is_active=TRUE AND start_date <= $1::date AND end_date >= $1::date AND (staff_id IS NULL OR staff_id=$2) FOR SHARE`,
-                    [slot.appointment_date, slot.staff_id]
+                    [adjustedDate, slot.staff_id]
                 );
-                if (exception.rows.some(item => !item.start_time || (start < timeToSeconds(item.end_time) && start + duration > timeToSeconds(item.start_time)))) {
-                    await client.query('ROLLBACK');
-                    return res.status(409).json({ error: 'The appointment time is blocked by a clinic schedule exception' });
-                }
                 const clinicPolicy = await client.query('SELECT pending_requests_reserve_capacity FROM clinic_appointment_policy WHERE id=1 FOR SHARE');
-                const occupancyConflict = await validateSlotOccupancy(client, {
-                    scheduleId: assignedScheduleId, staffId: slot.staff_id, userId: slot.user_id,
-                    appointmentTypeId: slot.appointment_type_id, date: slot.appointment_date,
-                    time: slotTime, durationMinutes: slot.duration_minutes,
-                    capacity: slot.capacity_per_slot,
-                    pendingReserves: clinicPolicy.rows[0]?.pending_requests_reserve_capacity !== false,
-                    ignoreAppointmentId: slot.id
-                });
-                if (occupancyConflict) {
-                    await client.query('ROLLBACK');
-                    return res.status(occupancyConflict.status).json({ error: occupancyConflict.error });
+
+                let chosenTime = null;
+                for (const candidate of candidates) {
+                    const candidateTime = formatTime(candidate);
+                    const blocked = exception.rows.some(item => !item.start_time
+                        || (candidate < timeToSeconds(item.end_time)
+                            && candidate + durationSeconds > timeToSeconds(item.start_time)));
+                    if (blocked) continue;
+                    if (!await validateClinicWindow(client, adjustedDate, candidateTime, formatTime(candidate + durationSeconds), true)) {
+                        continue;
+                    }
+                    const occupancyConflict = await validateSlotOccupancy(client, {
+                        scheduleId: assignedScheduleId, staffId: slot.staff_id, userId: slot.user_id,
+                        appointmentTypeId: slot.appointment_type_id, date: adjustedDate,
+                        time: candidateTime, durationMinutes: slot.duration_minutes,
+                        capacity: slot.capacity_per_slot,
+                        pendingReserves: clinicPolicy.rows[0]?.pending_requests_reserve_capacity !== false,
+                        ignoreAppointmentId: slot.id
+                    });
+                    if (!occupancyConflict) {
+                        chosenTime = candidateTime;
+                        break;
+                    }
                 }
+                if (!chosenTime) {
+                    await client.query('ROLLBACK');
+                    return res.status(409).json({ error: 'No available slot remains on the assigned clinic schedule. Choose another schedule or propose an alternative time' });
+                }
+                confirmedTime = chosenTime;
             }
             if (nextStatus === 'in_consultation') {
                 const attendance = await client.query("SELECT status FROM appointment_attendance WHERE appointment_id=$1 FOR SHARE", [existing.rows[0].id]);
@@ -2639,7 +2686,7 @@ app.patch(
                     return res.status(409).json({ error: 'Finalize the clinical record before completing the appointment' });
                 }
             }
-            const { rows } = await client.query(`UPDATE appointments SET status=$1, schedule_id=COALESCE(schedule_id, $3::int), appointment_time=COALESCE(appointment_time, $4::time), updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING *`, [nextStatus, Number(req.params.id), assignedScheduleId, assignedTime]);
+            const { rows } = await client.query(`UPDATE appointments SET status=$1, schedule_id=COALESCE(schedule_id, $3::int), appointment_date=COALESCE($5::date, appointment_date), appointment_time=$4::time, updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING *`, [nextStatus, Number(req.params.id), assignedScheduleId, confirmedTime, confirmedDate]);
             if (nextStatus === 'in_consultation') {
                 const queue = await client.query("UPDATE clinic_waiting_queue SET status='in_consultation', assigned_staff_id=$1, called_at=CURRENT_TIMESTAMP WHERE appointment_id=$2 AND status='called' RETURNING id, status", [req.user.id, rows[0].id]);
                 await client.query(

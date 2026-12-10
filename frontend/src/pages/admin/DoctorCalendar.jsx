@@ -201,7 +201,7 @@ export default function DoctorCalendar() {
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Could not update the appointment.');
-        setSelectedAppt(current => (current ? { ...current, status, ...(scheduleId ? { schedule_id: Number(scheduleId) } : {}) } : current));
+        setSelectedAppt(current => (current ? { ...current, status, ...(scheduleId ? { schedule_id: Number(scheduleId) } : {}), ...(data.appointment ? { appointment_date: data.appointment.appointment_date, appointment_time: data.appointment.appointment_time } : {}) } : current));
         setRefusalReason('');
         setCancelReason('');
         if (status === 'confirmed') return 'Appointment accepted. The student has been notified.';
@@ -487,15 +487,15 @@ export default function DoctorCalendar() {
                         {status === 'pending' && selectedAppt.additional_information?.request_kind === 'advance' && (
                             <div className="cc-modal-record">
                                 <strong>Advance request — assign a clinic schedule to accept</strong>
-                                <label>Clinic schedule on the preferred date
+                                <label>Clinic schedule
                                     <select value={advanceScheduleId} onChange={event => setAdvanceScheduleId(event.target.value)}>
                                         <option value="">Choose a schedule</option>
-                                        {schedules.filter(item => item.is_recurring ? Number(item.weekday) === new Date(`${String(selectedAppt.appointment_date).slice(0, 10)}T00:00:00`).getDay() : String(item.available_date).slice(0, 10) === String(selectedAppt.appointment_date).slice(0, 10)).map(item => (
-                                            <option key={item.id} value={item.id}>{formatTime12(item.start_time)}–{formatTime12(item.end_time)} · {item.admin_first_name} {item.admin_last_name}</option>
+                                        {schedules.map(item => (
+                                            <option key={item.id} value={item.id}>{item.is_recurring ? `${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(item.weekday)]}s (weekly)` : String(item.available_date).slice(0, 10)} · {formatTime12(item.start_time)}–{formatTime12(item.end_time)} · {item.admin_first_name} {item.admin_last_name}</option>
                                         ))}
                                     </select>
                                 </label>
-                                <p style={{ margin: 0 }}>No matching schedule yet? Use “Propose alternative” below instead of accepting directly.</p>
+                                <p style={{ margin: 0 }}>Any schedule can be assigned: the appointment date automatically adjusts to the chosen schedule. Use “Propose alternative” instead if the student should approve a new time first.</p>
                             </div>
                         )}
 

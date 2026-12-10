@@ -183,13 +183,40 @@ test('staff direct-accept of an advance request requires and assigns a schedule'
     const noSchedule = await patchStatus(ids.advanceFullyBooked, { status: 'confirmed' }, tokens.staffB);
     assert.equal(noSchedule.status, 409);
 
-    // Preferred time 08:00 is fully booked (capacity 1) -> occupancy rejects.
-    const conflict = await patchStatus(ids.advanceFullyBooked, { status: 'confirmed', schedule_id: ids.scheduleA }, tokens.staffB);
-    assert.equal(conflict.status, 409);
+    // Staff acceptance auto-adjusts instead of rejecting: a fully-booked
+    // preferred time moves to the nearest open slot on the assigned
+    // schedule, an out-of-window time snaps into the window, and a
+    // mismatched date moves to the schedule's date.
+    const DATE_C = day(12);
+    const scheduleC = (await pool.query(
+        `INSERT INTO staff_schedules (user_id, available_date, start_time, end_time, is_available)
+         VALUES ($1,$2,'08:00','10:00',TRUE) RETURNING id`, [ids.staffB, DATE_C])).rows[0].id;
+    await pool.query(
+        `INSERT INTO appointments (reference_number, user_id, schedule_id, appointment_type_id, appointment_date, appointment_time, reason, status)
+         VALUES ('CCAR-ADV-C-PREBOOK', $1, $2, $3, $4, '08:00', 'Existing booking', 'confirmed')`,
+        [ids.otherStudent, scheduleC, ids.typeId, DATE_C]);
 
-    // Outside-slots advance at 11:00 also cannot align with the 08:00-10:00 schedule.
-    const misaligned = await patchStatus(ids.advanceOutsideSlots, { status: 'confirmed', schedule_id: ids.scheduleA }, tokens.staffA);
-    assert.equal(misaligned.status, 409);
+    const conflictTarget = await advance({ date: DATE_C, time: '08:00', preferred_end_time: undefined, alternative_date: undefined, alternative_time: undefined });
+    assert.equal(conflictTarget.status, 201);
+    const conflict = await patchStatus(conflictTarget.data.appointment.id, { status: 'confirmed', schedule_id: scheduleC }, tokens.staffB);
+    assert.equal(conflict.status, 200, JSON.stringify(conflict.data));
+    const conflictRow = (await pool.query('SELECT appointment_date::text AS d, appointment_time::text AS t, status FROM appointments WHERE id=$1', [conflictTarget.data.appointment.id])).rows[0];
+    assert.equal(conflictRow.status, 'confirmed');
+    assert.equal(conflictRow.t.slice(0, 5), '08:30', 'fully-booked 08:00 auto-adjusts to the next open slot');
+
+    const misalignedTarget = await advance({ date: DATE_C, time: '11:00', preferred_end_time: undefined, alternative_date: undefined, alternative_time: undefined });
+    assert.equal(misalignedTarget.status, 201);
+    const misaligned = await patchStatus(misalignedTarget.data.appointment.id, { status: 'confirmed', schedule_id: scheduleC }, tokens.staffA);
+    assert.equal(misaligned.status, 200, JSON.stringify(misaligned.data));
+    const misalignedRow = (await pool.query('SELECT appointment_time::text AS t FROM appointments WHERE id=$1', [misalignedTarget.data.appointment.id])).rows[0];
+    assert.equal(misalignedRow.t.slice(0, 5), '09:30', 'out-of-window 11:00 auto-adjusts to the nearest slot in the window');
+
+    const wrongDateTarget = await advance({ date: day(13), time: '09:00', preferred_end_time: undefined, alternative_date: undefined, alternative_time: undefined });
+    assert.equal(wrongDateTarget.status, 201);
+    const wrongDate = await patchStatus(wrongDateTarget.data.appointment.id, { status: 'confirmed', schedule_id: scheduleC }, tokens.staffB);
+    assert.equal(wrongDate.status, 200, JSON.stringify(wrongDate.data));
+    const wrongDateRow = (await pool.query('SELECT appointment_date::text AS d FROM appointments WHERE id=$1', [wrongDateTarget.data.appointment.id])).rows[0];
+    assert.equal(wrongDateRow.d, DATE_C, 'appointment date auto-adjusts to the assigned schedule date');
 
     // Staff publishes a schedule covering the no-schedule advance request, then accepts.
     const published = (await pool.query(
@@ -319,13 +346,14 @@ test('booking against an unavailable schedule is saved as pending, not rejected'
     assert.ok(seen, 'pending unavailable-schedule request appears in admin list');
     assert.equal(seen.status, 'pending');
 
-    // Staff still cannot confirm into an unavailable schedule.
+    // Staff can always accept: confirmation succeeds against the assigned
+    // schedule even though it is flagged unavailable (date/time auto-adjust
+    // to the schedule).
     const confirm = await patchStatus(ids.unavailableScheduleRequest, { status: 'confirmed' }, tokens.staffA);
-    assert.equal(confirm.status, 409);
-
-    // Staff can refuse it with a reason.
-    const refused = await patchStatus(ids.unavailableScheduleRequest, { status: 'rejected', reason: 'Schedule unavailable' }, tokens.staffA);
-    assert.equal(refused.status, 200);
+    assert.equal(confirm.status, 200, JSON.stringify(confirm.data));
+    const confirmedRow = (await pool.query('SELECT status, schedule_id FROM appointments WHERE id=$1', [ids.unavailableScheduleRequest])).rows[0];
+    assert.equal(confirmedRow.status, 'confirmed');
+    assert.equal(confirmedRow.schedule_id, unavailableSchedule);
 });
 
 test('booking outside the schedule window or on a mismatched date is saved as pending', async () => {
@@ -436,6 +464,14 @@ test('staff confirmation of a flexible request assigns schedule and time', async
     assert.equal(rows[0].status, 'confirmed');
     assert.equal(rows[0].schedule_id, published);
     assert.equal(rows[0].t.slice(0, 5), '10:30');
+
+    // Accepting a no-schedule request with only a schedule assigned also
+    // auto-adjusts to a free slot on that schedule (no time needed).
+    const autoAssigned = await patchStatus(ids.noScheduleRequest, { status: 'confirmed', schedule_id: published }, tokens.staffB);
+    assert.equal(autoAssigned.status, 200, JSON.stringify(autoAssigned.data));
+    const autoRow = (await pool.query('SELECT status, appointment_time::text AS t FROM appointments WHERE id=$1', [ids.noScheduleRequest])).rows[0];
+    assert.equal(autoRow.status, 'confirmed');
+    assert.equal(autoRow.t.slice(0, 5), '10:00', 'nearest free slot to the preferred 11:00 on the 10:00-12:00 schedule');
 });
 
 test('missing date, reason, type, consent, or a silent empty time are rejected', async () => {
