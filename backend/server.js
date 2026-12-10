@@ -17,12 +17,19 @@ import { createNotification as saveNotification } from './notifications.js';
 import { scheduleRestrictionError, validSchedulingRestrictions } from './schedulingRestrictions.js';
 import { insertPatientDocument, MAX_PATIENT_DOCUMENT_BYTES, validatePatientDocument } from './patientDocuments.js';
 import path from 'path';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-dotenv.config({ path: path.join(__dirname, '.env') });
+// Local development only: load backend/.env when it exists. In production
+// (Render) there is no .env file — all configuration comes from environment
+// variables — so a missing file must never be an error.
+const localEnvPath = path.join(__dirname, '.env');
+if (existsSync(localEnvPath)) {
+    dotenv.config({ path: localEnvPath, quiet: true });
+}
 
 const { Pool } = pg;
 const app = express();
