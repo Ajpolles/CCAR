@@ -1,4 +1,3 @@
-
 import { apiFetch } from '../../services/api';
 import { formatTime12 } from '../../utils/timeFormat';
 import { useState, useContext, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -307,19 +306,6 @@ export default function BookAppointment({ embedded = false } = {}) {
         formData.appointment_type_id
     ]);
 
-    // Advance requests are offered when the selected date has no schedule
-    // or the selected schedule has no available slots.
-    const noSlotsForDate = Boolean(
-        formData.date &&
-        selectedAppointmentType &&
-        !loadingSchedules &&
-        !loadingSlots &&
-        (
-            schedulesForDate.length === 0 ||
-            (selectedSchedule && slots.length === 0)
-        )
-    );
-
     useEffect(() => {
         let active = true;
 
@@ -528,6 +514,9 @@ export default function BookAppointment({ embedded = false } = {}) {
                 .finally(() => {
                     if (active) setLoadingSlots(false);
                 });
+        } else {
+            setSlots([]);
+            setLoadingSlots(false);
         }
 
         return () => {
@@ -747,6 +736,7 @@ export default function BookAppointment({ embedded = false } = {}) {
         console.log('[BOOKING] Form data:', formData);
         console.log('[BOOKING] Selected type:', selectedAppointmentType);
         console.log('[BOOKING] Selected schedule:', selectedSchedule);
+        console.log('[BOOKING] Advance request:', advanceRequested);
         console.log('[BOOKING] Consent acknowledged:', consentAcknowledged);
 
         setFeedback({ error: '', success: '' });
@@ -804,8 +794,15 @@ export default function BookAppointment({ embedded = false } = {}) {
                 throw new Error('Choose an active appointment type.');
             }
 
-            if (!advanceRequested && !selectedSchedule) {
-                throw new Error('Choose an available clinic schedule.');
+            // Normal bookings require both a valid schedule and available time.
+            // Advance requests do not require either because they are reviewed separately.
+            if (
+                !advanceRequested &&
+                (!selectedSchedule || !formData.time)
+            ) {
+                throw new Error(
+                    'Choose an available clinic schedule and time, or select an advance appointment request.'
+                );
             }
 
             const consent = {
@@ -823,6 +820,59 @@ export default function BookAppointment({ embedded = false } = {}) {
 
             console.log('[BOOKING] Sending appointment API request');
 
+            const requestPayload = advanceRequested
+                ? {
+                    date: formData.date,
+                    time: advanceForm.preferred_time,
+                    ...(advanceForm.preferred_end_time
+                        ? {
+                            preferred_end_time: advanceForm.preferred_end_time
+                        }
+                        : {}),
+                    ...(advanceForm.alternative_date
+                        ? {
+                            alternative_date: advanceForm.alternative_date
+                        }
+                        : {}),
+                    ...(advanceForm.alternative_time
+                        ? {
+                            alternative_time: advanceForm.alternative_time
+                        }
+                        : {}),
+                    reason: formData.reason,
+                    appointment_type_id: formData.appointment_type_id,
+                    additional_information: {
+                        ...additionalInformation,
+                        ...(doctorFilter
+                            ? {
+                                preferred_doctor_id: String(doctorFilter),
+                                ...(selectedDoctorName
+                                    ? {
+                                        preferred_doctor_name: selectedDoctorName
+                                    }
+                                    : {})
+                            }
+                            : {})
+                    },
+                    consent,
+                    profession_acknowledgment: professionAcknowledgment
+                }
+                : {
+                    ...formData,
+                    additional_information: additionalInformation,
+                    consent,
+                    profession_acknowledgment: professionAcknowledgment
+                };
+
+            console.log(
+                '[BOOKING] Request endpoint:',
+                advanceRequested
+                    ? '/api/appointments/advance'
+                    : '/api/appointments'
+            );
+
+            console.log('[BOOKING] Request payload:', requestPayload);
+
             const res = await apiFetch(
                 advanceRequested
                     ? '/api/appointments/advance'
@@ -833,51 +883,7 @@ export default function BookAppointment({ embedded = false } = {}) {
                         'Content-Type': 'application/json',
                         Authorization: `Bearer ${user.token}`
                     },
-                    body: JSON.stringify(
-                        advanceRequested
-                            ? {
-                                date: formData.date,
-                                time: advanceForm.preferred_time,
-                                ...(advanceForm.preferred_end_time
-                                    ? {
-                                        preferred_end_time: advanceForm.preferred_end_time
-                                    }
-                                    : {}),
-                                ...(advanceForm.alternative_date
-                                    ? {
-                                        alternative_date: advanceForm.alternative_date
-                                    }
-                                    : {}),
-                                ...(advanceForm.alternative_time
-                                    ? {
-                                        alternative_time: advanceForm.alternative_time
-                                    }
-                                    : {}),
-                                reason: formData.reason,
-                                appointment_type_id: formData.appointment_type_id,
-                                additional_information: {
-                                    ...additionalInformation,
-                                    ...(doctorFilter
-                                        ? {
-                                            preferred_doctor_id: String(doctorFilter),
-                                            ...(selectedDoctorName
-                                                ? {
-                                                    preferred_doctor_name: selectedDoctorName
-                                                }
-                                                : {})
-                                        }
-                                        : {})
-                                },
-                                consent,
-                                profession_acknowledgment: professionAcknowledgment
-                            }
-                            : {
-                                ...formData,
-                                additional_information: additionalInformation,
-                                consent,
-                                profession_acknowledgment: professionAcknowledgment
-                            }
-                    )
+                    body: JSON.stringify(requestPayload)
                 }
             );
 
@@ -923,11 +929,13 @@ export default function BookAppointment({ embedded = false } = {}) {
             }
 
             if (!res.ok) {
-                throw new Error(data.error || 'Failed to book appointment');
+                throw new Error(data.error || 'Failed to submit appointment.');
             }
 
             setFeedback({
-                success: `${data.message || 'Appointment booked successfully!'} Redirecting...`,
+                success: advanceRequested
+                    ? `${data.message || 'Advance appointment request submitted successfully!'} Redirecting...`
+                    : `${data.message || 'Appointment booked successfully!'} Redirecting...`,
                 error: ''
             });
 
@@ -1082,7 +1090,7 @@ export default function BookAppointment({ embedded = false } = {}) {
                         />
 
                         <p>
-                            Pick any date, then choose a clinic schedule for that date below.
+                            Pick your preferred date. You can choose a published clinic schedule for that date, or submit an advance appointment request below.
                         </p>
                     </div>
 
@@ -1145,7 +1153,7 @@ export default function BookAppointment({ embedded = false } = {}) {
 
                         {!loadingSchedules && schedules.length === 0 && (
                             <p role="status">
-                                There are no available schedules right now. Please check back after the clinic publishes schedules.
+                                There are no available schedules right now. You can still submit an advance appointment request below.
                             </p>
                         )}
 
@@ -1154,7 +1162,7 @@ export default function BookAppointment({ embedded = false } = {}) {
                             schedulesForDate.length === 0 &&
                             schedules.length > 0 && (
                                 <p role="status">
-                                    There are no clinic schedules on {formData.date}. Choose another date, or check back after the clinic publishes schedules.
+                                    There are no clinic schedules on {formData.date}. Choose another date, or submit an advance appointment request below.
                                 </p>
                             )}
                     </div>
@@ -1204,119 +1212,135 @@ export default function BookAppointment({ embedded = false } = {}) {
                             )}
                     </div>
 
-                    {noSlotsForDate && (
-                        <section
-                            className={embedded ? 'booking-subcard' : 'section-card'}
-                            aria-label="Advance appointment request"
-                        >
-                            <h3>
-                                Advance Appointment Request — Not Yet Confirmed
-                            </h3>
+                    {/* Always available, even when schedules or slots are unavailable. */}
+                    <section
+                        className={embedded ? 'booking-subcard' : 'section-card'}
+                        aria-label="Advance appointment request"
+                    >
+                        <h3>
+                            Advance Appointment Request
+                        </h3>
 
-                            <p>
-                                No available schedules for this date. You can still request an appointment in advance.
-                            </p>
+                        <p>
+                            Cannot find a suitable clinic schedule or available time? You can still submit an advance appointment request.
+                        </p>
 
-                            <label>
-                                <input
-                                    type="checkbox"
-                                    checked={advanceRequested}
-                                    onChange={event =>
-                                        setAdvanceRequested(event.target.checked)
-                                    }
-                                />
-                                {' '}Submit as an advance appointment request
-                            </label>
+                        <p>
+                            An advance request does not reserve a time slot or confirm an appointment. Clinic staff will review your preferred date and time and follow up regarding availability.
+                        </p>
 
-                            {advanceRequested && (
-                                <>
-                                    <p>
-                                        Preferred date: {formData.date} (change it in the Date field above if needed). This reserves no slot; clinic staff will review your request.
-                                    </p>
+                        <label>
+                            <input
+                                type="checkbox"
+                                checked={advanceRequested}
+                                onChange={event => {
+                                    setAdvanceRequested(event.target.checked);
+                                    setReviewing(false);
+                                }}
+                            />
+                            {' '}Submit as an advance appointment request instead of a regular booking
+                        </label>
 
-                                    <div className="form-group">
-                                        <label htmlFor="preferred_time">
-                                            Preferred time (required)
-                                        </label>
+                        {advanceRequested && (
+                            <>
+                                <p>
+                                    <strong>Request status:</strong> Pending clinic review. No appointment slot will be reserved by submitting this request.
+                                </p>
 
-                                        <input
-                                            type="time"
-                                            lang="en-US"
-                                            id="preferred_time"
-                                            name="preferred_time"
-                                            value={advanceForm.preferred_time}
-                                            onChange={event =>
-                                                setAdvanceForm(current => ({
-                                                    ...current,
-                                                    preferred_time: event.target.value
-                                                }))
-                                            }
-                                            required
-                                        />
-                                    </div>
+                                <p>
+                                    Preferred date: {formData.date || 'Choose a date above'}.
+                                </p>
 
-                                    <div className="form-group">
-                                        <label htmlFor="preferred_end_time">
-                                            Preferred end time (optional)
-                                        </label>
+                                <div className="form-group">
+                                    <label htmlFor="preferred_time">
+                                        Preferred time (required)
+                                    </label>
 
-                                        <input
-                                            type="time"
-                                            lang="en-US"
-                                            id="preferred_end_time"
-                                            name="preferred_end_time"
-                                            value={advanceForm.preferred_end_time}
-                                            onChange={event =>
-                                                setAdvanceForm(current => ({
-                                                    ...current,
-                                                    preferred_end_time: event.target.value
-                                                }))
-                                            }
-                                        />
-                                    </div>
+                                    <input
+                                        type="time"
+                                        lang="en-US"
+                                        id="preferred_time"
+                                        name="preferred_time"
+                                        value={advanceForm.preferred_time}
+                                        onChange={event => {
+                                            setReviewing(false);
 
-                                    <div className="form-group">
-                                        <label htmlFor="alternative_date">
-                                            Alternative preferred date (optional)
-                                        </label>
+                                            setAdvanceForm(current => ({
+                                                ...current,
+                                                preferred_time: event.target.value
+                                            }));
+                                        }}
+                                        required
+                                    />
+                                </div>
 
-                                        <input
-                                            type="date"
-                                            id="alternative_date"
-                                            name="alternative_date"
-                                            value={advanceForm.alternative_date}
-                                            onChange={event =>
-                                                setAdvanceForm(current => ({
-                                                    ...current,
-                                                    alternative_date: event.target.value
-                                                }))
-                                            }
-                                        />
-                                    </div>
+                                <div className="form-group">
+                                    <label htmlFor="preferred_end_time">
+                                        Preferred end time (optional)
+                                    </label>
 
-                                    <div className="form-group">
-                                        <label htmlFor="alternative_time">
-                                            Alternative preferred time (optional)
-                                        </label>
+                                    <input
+                                        type="time"
+                                        lang="en-US"
+                                        id="preferred_end_time"
+                                        name="preferred_end_time"
+                                        value={advanceForm.preferred_end_time}
+                                        onChange={event => {
+                                            setReviewing(false);
 
-                                        <input
-                                            type="time"
-                                            lang="en-US"
-                                            id="alternative_time"
-                                            name="alternative_time"
-                                            value={advanceForm.alternative_time}
-                                            onChange={event =>
-                                                setAdvanceForm(current => ({
-                                                    ...current,
-                                                    alternative_time: event.target.value
-                                                }))
-                                            }
-                                        />
-                                    </div>
-                                </>
-                            )}
-                        </section>
-                    )}
+                                            setAdvanceForm(current => ({
+                                                ...current,
+                                                preferred_end_time: event.target.value
+                                            }));
+                                        }}
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label htmlFor="alternative_date">
+                                        Alternative preferred date (optional)
+                                    </label>
+
+                                    <input
+                                        type="date"
+                                        id="alternative_date"
+                                        name="alternative_date"
+                                        value={advanceForm.alternative_date}
+                                        onChange={event => {
+                                            setReviewing(false);
+
+                                            setAdvanceForm(current => ({
+                                                ...current,
+                                                alternative_date: event.target.value
+                                            }));
+                                        }}
+                                    />
+                                </div>
+
+                                <div className="form-group">
+                                    <label htmlFor="alternative_time">
+                                        Alternative preferred time (optional)
+                                    </label>
+
+                                    <input
+                                        type="time"
+                                        lang="en-US"
+                                        id="alternative_time"
+                                        name="alternative_time"
+                                        value={advanceForm.alternative_time}
+                                        onChange={event => {
+                                            setReviewing(false);
+
+                                            setAdvanceForm(current => ({
+                                                ...current,
+                                                alternative_time: event.target.value
+                                            }));
+                                        }}
+                                    />
+                                </div>
+                            </>
+                        )}
+                    </section>
 
                     <div className="form-group">
                         <label htmlFor="reason">
@@ -1416,7 +1440,7 @@ export default function BookAppointment({ embedded = false } = {}) {
                             {advanceRequested && (
                                 <p>
                                     <strong>
-                                        Advance Appointment Request — Not Yet Confirmed
+                                        Advance Appointment Request — Pending Clinic Review
                                     </strong>
                                 </p>
                             )}
@@ -1447,10 +1471,12 @@ export default function BookAppointment({ embedded = false } = {}) {
                             )}
 
                             <p>
-                                Status after booking:{' '}
-                                {selectedAppointmentType?.requires_approval
-                                    ? 'Pending staff approval'
-                                    : 'Confirmed'}
+                                Status after submission:{' '}
+                                {advanceRequested
+                                    ? 'Pending clinic review — not confirmed'
+                                    : selectedAppointmentType?.requires_approval
+                                        ? 'Pending staff approval'
+                                        : 'Confirmed'}
                             </p>
 
                             <p>Reason: {formData.reason}</p>
@@ -1584,9 +1610,13 @@ export default function BookAppointment({ embedded = false } = {}) {
                         }
                     >
                         {isSubmitting
-                            ? 'Booking…'
+                            ? advanceRequested
+                                ? 'Submitting request…'
+                                : 'Booking…'
                             : reviewing
-                                ? 'Submit Appointment'
+                                ? advanceRequested
+                                    ? 'Submit Advance Request'
+                                    : 'Submit Appointment'
                                 : 'Review appointment'}
                     </button>
                 </form>
