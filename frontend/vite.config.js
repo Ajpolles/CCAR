@@ -10,10 +10,7 @@ export default defineConfig({
   server: { proxy: apiProxy },
   preview: { proxy: apiProxy },
   build: {
-    outDir: '../frontend/dist',
+    outDir: 'frontend/dist',
     emptyOutDir: true,
-    rollupOptions: {
-      input: '../index.html',
-    },
   },
 })
