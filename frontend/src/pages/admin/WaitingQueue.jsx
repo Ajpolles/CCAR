@@ -70,8 +70,11 @@ export default function WaitingQueue() {
             if (appointmentsRes?.ok) {
                 const rows = await appointmentsRes.json().catch(() => []);
                 if (Array.isArray(rows)) {
+                    // Same scoping as the queue itself: a staff member's
+                    // "Completed Today" counts only their own patients.
                     setCompletedToday(rows.filter(item => String(item.status || '').toLowerCase() === 'completed'
-                        && String(item.appointment_date || '').slice(0, 10) === localDate()).length);
+                        && String(item.appointment_date || '').slice(0, 10) === localDate()
+                        && (user?.role === 'super_admin' || String(item.assigned_staff_id ?? '') === String(user?.id ?? ''))).length);
                 }
             }
             if (activityRes?.ok) {
@@ -83,7 +86,7 @@ export default function WaitingQueue() {
         } finally {
             setLoading(false);
         }
-    }, [date, token]);
+    }, [date, token, user]);
 
     useEffect(() => { Promise.resolve().then(load); }, [load]);
 

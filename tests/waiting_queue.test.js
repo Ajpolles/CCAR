@@ -25,6 +25,8 @@ let staffToken;
 let studentToken;
 let appointmentId;
 let todayKey;
+let otherStaffToken;
+let otherAppointmentId;
 
 const call = async (method, path, { token, body } = {}) => {
     const res = await fetch(`${base}${path}`, {
@@ -66,6 +68,25 @@ before(async () => {
         `INSERT INTO appointment_attendance (appointment_id, status, checked_in_at, recorded_by)
          VALUES ($1, 'checked_in', CURRENT_TIMESTAMP - INTERVAL '5 minutes', $2)`,
         [appointmentId, staffId]);
+    // A second staff member ("Jane Doe") with her own student ("AJ Polles")
+    // booked only to her, to prove queues are scoped per staff member.
+    const otherStaffId = (await pool.query(
+        `INSERT INTO users (first_name,last_name,email,password_hash,role,position)
+         VALUES ('Jane','Doe','queue-other-staff@example.test',$1,'admin','Clinic Physician') RETURNING user_id`, [hash])).rows[0].user_id;
+    const otherStudentId = (await pool.query(
+        `INSERT INTO users (first_name,last_name,email,password_hash,role,student_number)
+         VALUES ('AJ','Polles','queue-other-student@example.test',$1,'student','Q-002') RETURNING user_id`, [hash])).rows[0].user_id;
+    const otherScheduleId = (await pool.query(
+        `INSERT INTO staff_schedules (user_id, available_date, start_time, end_time, is_available)
+         VALUES ($1,$2,'08:00','12:00',TRUE) RETURNING id`, [otherStaffId, todayKey])).rows[0].id;
+    otherAppointmentId = (await pool.query(
+        `INSERT INTO appointments (reference_number, user_id, schedule_id, appointment_type_id, appointment_date, appointment_time, reason, status)
+         VALUES ('CCAR-QUEUE-002', $1, $2, $3, $4, '10:00', 'Checkup', 'confirmed') RETURNING id`,
+        [otherStudentId, otherScheduleId, typeId, todayKey])).rows[0].id;
+    await pool.query(
+        `INSERT INTO appointment_attendance (appointment_id, status, checked_in_at, recorded_by)
+         VALUES ($1, 'checked_in', CURRENT_TIMESTAMP - INTERVAL '3 minutes', $2)`,
+        [otherAppointmentId, otherStaffId]);
 
     serverProcess = spawn('node', ['backend/server.js'], {
         cwd: fileURLToPath(new URL('..', import.meta.url)),
@@ -86,6 +107,9 @@ before(async () => {
     const studentLogin = await call('POST', '/api/auth/login', { body: { email: 'queue-student@example.test', password: 'queue-test-password' } });
     assert.equal(studentLogin.status, 200);
     studentToken = studentLogin.data.token;
+    const otherStaffLogin = await call('POST', '/api/auth/login', { body: { email: 'queue-other-staff@example.test', password: 'queue-test-password' } });
+    assert.equal(otherStaffLogin.status, 200);
+    otherStaffToken = otherStaffLogin.data.token;
 });
 
 after(async () => {
@@ -118,6 +142,30 @@ test('queue add, list, call, and consultation start follow the existing workflow
 
     const after = await call('GET', `/api/admin/waiting-queue?date=${todayKey}`, { token: staffToken });
     assert.equal(after.data[0].queue_status, 'in_consultation');
+});
+
+test('each staff member only sees their own booked students in the queue', async () => {
+    const added = await call('POST', `/api/admin/waiting-queue/${otherAppointmentId}`, { token: otherStaffToken, body: {} });
+    assert.equal(added.status, 201);
+    const otherEntryId = added.data.entry.id;
+
+    // Jane Doe sees AJ Polles (booked to her) but not the first staff member's student.
+    const hers = await call('GET', `/api/admin/waiting-queue?date=${todayKey}`, { token: otherStaffToken });
+    assert.equal(hers.status, 200);
+    assert.ok(hers.data.some(item => item.appointment_id === otherAppointmentId && item.student_name === 'AJ Polles'));
+    assert.ok(!hers.data.some(item => item.appointment_id === appointmentId));
+
+    // ...and vice versa: the first staff member does not see Jane Doe's student.
+    const his = await call('GET', `/api/admin/waiting-queue?date=${todayKey}`, { token: staffToken });
+    assert.equal(his.status, 200);
+    assert.ok(his.data.some(item => item.appointment_id === appointmentId));
+    assert.ok(!his.data.some(item => item.appointment_id === otherAppointmentId));
+
+    // Nor can he queue or act on her student's entry.
+    const queuedByWrongStaff = await call('POST', `/api/admin/waiting-queue/${otherAppointmentId}`, { token: staffToken, body: {} });
+    assert.equal(queuedByWrongStaff.status, 404);
+    const patchedByWrongStaff = await call('PATCH', `/api/admin/waiting-queue/${otherEntryId}/status`, { token: staffToken, body: { status: 'called' } });
+    assert.equal(patchedByWrongStaff.status, 404);
 });
 
 test('students cannot access the staff waiting queue', async () => {

@@ -1,5 +1,6 @@
 import { apiFetch } from '../../services/api';
 import { useEffect, useState, useContext } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import { Calendar as CalendarIcon, Stethoscope, FileText } from 'lucide-react';
 import './Dashboard.css';
@@ -10,6 +11,10 @@ export default function Records() {
     const [followUps, setFollowUps] = useState([]);
     const [loading, setLoading] = useState(true);
     const [followUpMessage, setFollowUpMessage] = useState('');
+    const [searchParams] = useSearchParams();
+    // Deep link from a consultation-record notification/calendar summary:
+    // ?appointment_id=<id> highlights and scrolls to that record.
+    const highlightedAppointmentId = searchParams.get('appointment_id');
 
     useEffect(() => {
         const fetchRecords = async () => {
@@ -33,6 +38,12 @@ export default function Records() {
         };
         fetchRecords();
     }, [user.token]);
+
+    useEffect(() => {
+        if (loading || !highlightedAppointmentId) return;
+        document.getElementById(`health-record-${highlightedAppointmentId}`)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, [loading, highlightedAppointmentId, records]);
 
     const requestFollowUp = async appointmentId => {
         setFollowUpMessage('');
@@ -69,7 +80,11 @@ export default function Records() {
                 ) : (
                     <div className="records-list">
                         {records.map((record) => (
-                            <div key={record.id} className="record-item">
+                            <div
+                                key={record.id}
+                                id={`health-record-${record.appointment_id}`}
+                                className={`record-item${highlightedAppointmentId && String(record.appointment_id) === String(highlightedAppointmentId) ? ' record-item-highlighted' : ''}`}
+                            >
                                 <div className="record-header">
                                     <div className="record-date">
                                         <CalendarIcon size={16} className="text-blue" />
@@ -96,7 +111,7 @@ export default function Records() {
                                     {record.instructions && <div className="record-field"><span className="field-label">Instructions:</span><span className="field-value">{record.instructions}</span></div>}
                                     {record.follow_up_recommendation && <div className="record-field"><span className="field-label">Follow-up recommendation:</span><span className="field-value">{record.follow_up_recommendation}</span></div>}
                                     <button type="button" disabled={followUps.some(item => item.appointment_id === record.appointment_id && ['requested', 'scheduled'].includes(item.status))} onClick={() => requestFollowUp(record.appointment_id)}>
-                                        {followUps.some(item => item.appointment_id === record.appointment_id && item.status === 'requested') ? 'Follow-up requested' : followUps.some(item => item.appointment_id === record.appointment_id && item.status === 'scheduled') ? 'Follow-up linked' : 'Request follow-up'}
+                                        {followUps.some(item => item.appointment_id === record.appointment_id && item.status === 'requested') ? 'Follow-up requested' : followUps.some(item => item.appointment_id === record.appointment_id && item.status === 'scheduled') ? 'Follow-up scheduled' : 'Request follow-up'}
                                     </button>
                                 </div>
                             </div>

@@ -229,6 +229,7 @@
 /* Record List Layout */
 .records-list { padding: 16px 20px; display: flex; flex-direction: column; gap: 16px; }
 .record-item { border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; background-color: #f8fafc; }
+.record-item-highlighted { border-color: #2f6fed; box-shadow: 0 0 0 3px rgba(47, 111, 237, 0.18); }
 .record-header { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; }
 .record-date { display: flex; align-items: center; gap: 8px; color: #0f172a; font-weight: 600; font-size: 14px; }
 .record-body { display: flex; flex-direction: column; gap: 12px; }

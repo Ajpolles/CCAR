@@ -34,6 +34,7 @@ export default function DoctorCalendar() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [selectedAppt, setSelectedAppt] = useState(null);
+    const [selectedHistoryItem, setSelectedHistoryItem] = useState(null);
     const [details, setDetails] = useState(null);
     const [detailsLoading, setDetailsLoading] = useState(false);
     const [detailsError, setDetailsError] = useState('');
@@ -44,6 +45,12 @@ export default function DoctorCalendar() {
     const [showPropose, setShowPropose] = useState(false);
     const [showReschedule, setShowReschedule] = useState(false);
     const [schedules, setSchedules] = useState([]);
+    const [followUps, setFollowUps] = useState([]);
+    const [followUpMessage, setFollowUpMessage] = useState('');
+    const [busyFollowUpId, setBusyFollowUpId] = useState('');
+    const [acceptingFollowUpId, setAcceptingFollowUpId] = useState('');
+    const [showFollowUps, setShowFollowUps] = useState(false);
+    const [followUpForm, setFollowUpForm] = useState({ schedule_id: '', appointment_date: '', appointment_time: '' });
     const [proposalForm, setProposalForm] = useState({ schedule_id: '', date: '', time: '', message: '' });
     const [rescheduleForm, setRescheduleForm] = useState({ appointment_date: '', appointment_time: '' });
     const [advanceScheduleId, setAdvanceScheduleId] = useState('');
@@ -60,6 +67,14 @@ export default function DoctorCalendar() {
         // One entry per student ID, regardless of appointment count.
         setStudents([...new Map(rows.map(row => [row.id, row])).values()]);
         setSelectedStudentId(current => (current === 'all' || rows.some(row => row.id === current) ? current : 'all'));
+    }, [headers]);
+
+    const loadFollowUps = useCallback(async () => {
+        const res = await apiFetch('/api/admin/follow-ups?status=requested', { headers: headers() }).catch(() => null);
+        if (res?.ok) {
+            const data = await res.json().catch(() => []);
+            setFollowUps(Array.isArray(data) ? data : []);
+        }
     }, [headers]);
 
     const loadStudentAppointments = useCallback(async (studentId) => {
@@ -83,6 +98,7 @@ export default function DoctorCalendar() {
                     const data = await schedulesRes.json().catch(() => []);
                     setSchedules((Array.isArray(data) ? data : []).filter(item => item.is_available));
                 }
+                if (active) await loadFollowUps();
             } catch (err) {
                 if (active) setError(err.message || 'Could not load your assigned students.');
             } finally {
@@ -90,7 +106,7 @@ export default function DoctorCalendar() {
             }
         });
         return () => { active = false; };
-    }, [loadStudents, headers]);
+    }, [loadStudents, headers, loadFollowUps]);
 
     useEffect(() => {
         let active = true;
@@ -131,6 +147,7 @@ export default function DoctorCalendar() {
             if (!selectedAppointmentId) { if (active) setDetails(null); return; }
             setDetailsLoading(true);
             setDetailsError('');
+            setSelectedHistoryItem(null);
             setRefusalReason('');
             setCancelReason('');
             setShowPropose(false);
@@ -155,6 +172,7 @@ export default function DoctorCalendar() {
     const closeModal = useCallback(() => {
         if (consultDirtyRef.current && !window.confirm('Discard the unsaved consultation information?')) return;
         consultDirtyRef.current = false;
+        setSelectedHistoryItem(null);
         setSelectedAppt(null);
     }, []);
 
@@ -162,13 +180,31 @@ export default function DoctorCalendar() {
         if (!selectedAppt) return;
         const previousOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
-        const onKey = (event) => { if (event.key === 'Escape') closeModal(); };
+        const onKey = (event) => {
+            if (event.key !== 'Escape') return;
+            if (selectedHistoryItem) setSelectedHistoryItem(null);
+            else closeModal();
+        };
         window.addEventListener('keydown', onKey);
         return () => {
             document.body.style.overflow = previousOverflow;
             window.removeEventListener('keydown', onKey);
         };
-    }, [selectedAppt, closeModal]);
+    }, [selectedAppt, closeModal, selectedHistoryItem]);
+
+    useEffect(() => {
+        if (!showFollowUps) return;
+        const previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        const onKey = (event) => {
+            if (event.key === 'Escape') { setShowFollowUps(false); setAcceptingFollowUpId(''); }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => {
+            document.body.style.overflow = previousOverflow;
+            window.removeEventListener('keydown', onKey);
+        };
+    }, [showFollowUps]);
 
     const runAction = async (label, action) => {
         setBusyAction(label);
@@ -222,6 +258,77 @@ export default function DoctorCalendar() {
         setSelectedAppt(current => (current ? { ...current, attendance_status: 'checked_in' } : current));
         return 'Student checked in.';
     });
+
+    // Follow-up review: opening Accept pre-fills the first available
+    // schedule with its next date/time; staff can change all three.
+    const followUpDefaultsFor = (schedule) => {
+        if (!schedule) return { appointment_date: '', appointment_time: '' };
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        let date = today;
+        if (schedule.is_recurring) {
+            date = new Date(today);
+            while (date.getDay() !== Number(schedule.weekday)) date.setDate(date.getDate() + 1);
+        } else if (schedule.available_date) {
+            date = new Date(`${String(schedule.available_date).slice(0, 10)}T00:00:00`);
+        }
+        return {
+            appointment_date: Number.isNaN(date.getTime()) ? '' : toDateKey(date),
+            appointment_time: String(schedule.start_time || '').slice(0, 5)
+        };
+    };
+
+    const openAcceptFollowUp = (followUp) => {
+        const schedule = ownSchedules[0] || null;
+        setAcceptingFollowUpId(followUp.id);
+        setFollowUpForm({ schedule_id: schedule ? String(schedule.id) : '', ...followUpDefaultsFor(schedule) });
+        setFollowUpMessage('');
+    };
+
+    const reviewFollowUp = async (followUp, body, successMessage) => {
+        setBusyFollowUpId(String(followUp.id));
+        setFollowUpMessage('');
+        try {
+            const res = await apiFetch(`/api/admin/follow-ups/${followUp.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user?.token}` },
+                body: JSON.stringify(body)
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Could not review the follow-up request.');
+            setFollowUpMessage(successMessage);
+            setAcceptingFollowUpId('');
+            await loadFollowUps();
+            await loadStudentAppointments(selectedStudentId);
+            await loadStudents();
+            return true;
+        } catch (err) {
+            setFollowUpMessage(err.message || 'Could not review the follow-up request.');
+            return false;
+        } finally {
+            setBusyFollowUpId('');
+        }
+    };
+
+    const acceptFollowUp = (event, followUp) => {
+        event.preventDefault();
+        if (!followUpForm.schedule_id) {
+            setFollowUpMessage('Choose a clinic schedule to assign to this follow-up.');
+            return;
+        }
+        reviewFollowUp(followUp, {
+            status: 'scheduled',
+            schedule_id: Number(followUpForm.schedule_id),
+            appointment_date: followUpForm.appointment_date || undefined,
+            appointment_time: followUpForm.appointment_time || undefined
+        }, `Follow-up for ${followUp.student_name || 'the student'} accepted and scheduled.`);
+    };
+
+    const declineFollowUp = (followUp) => {
+        const reason = window.prompt('Reason for declining this follow-up request (shown to the student):');
+        if (!reason?.trim()) return;
+        reviewFollowUp(followUp, { status: 'declined', reason: reason.trim() }, `Follow-up for ${followUp.student_name || 'the student'} declined.`);
+    };
 
     const submitConsultation = (event) => {
         event.preventDefault();
@@ -329,10 +436,26 @@ export default function DoctorCalendar() {
         Promise.resolve().then(() => setSelectedAppt(found));
     }, [appointmentParam, appointments]);
 
+    // Follow-up assignment: only the logged-in staff member's own schedules
+    // are available (super_admin keeps the clinic-wide list).
+    const ownSchedules = user?.role === 'super_admin'
+        ? schedules
+        : schedules.filter(item => String(item.user_id) === String(user?.id ?? user?.user_id ?? ''));
+
     const visibleStudents = students.filter(student =>
         `${student.name} ${student.student_number || ''} ${student.course || ''}`.toLowerCase().includes(search.trim().toLowerCase()));
 
     const status = String(selectedAppt?.status || '').toLowerCase();
+    // Attendance is recorded separately from appointment status, so a
+    // checked-in appointment still has status 'confirmed'. Show the
+    // attendance state on the chip instead of only "confirmed".
+    const attendanceStatus = String(selectedAppt?.attendance_status || '').toLowerCase();
+    const displayStatus = status === 'confirmed' && ['checked_in', 'late'].includes(attendanceStatus)
+        ? attendanceStatus
+        : status;
+    // The creation entry (-> pending) on its own is not history yet.
+    const appointmentHistory = (details?.history || []).filter(item =>
+        !(String(item.new_status || '').toLowerCase() === 'pending' && !item.previous_status));
     const refusalEvent = [...(details?.history || [])].reverse().find(item => item.new_status === 'rejected');
     const cancellationEvent = [...(details?.history || [])].reverse().find(item => item.new_status === 'cancelled');
 
@@ -362,6 +485,12 @@ export default function DoctorCalendar() {
                     </span>
                 </button>
             ))}
+            {followUps.length > 0 && (
+                <button type="button" className="cc-followup-btn" onClick={() => { setShowFollowUps(true); setFollowUpMessage(''); }}>
+                    Follow-up requests <span className="cc-followup-count">{followUps.length}</span>
+                </button>
+            )}
+            {followUpMessage && <p role="status" className="cc-empty" style={{ padding: '0 10px' }}>{followUpMessage}</p>}
         </div>
     );
 
@@ -402,7 +531,7 @@ export default function DoctorCalendar() {
                         {detailsLoading && <p role="status">Loading appointment details…</p>}
                         <div className="appt-chips">
                             <span className="appt-chip appt-chip-id">Appointment ID: #{selectedAppt.reference_number || '—'}</span>
-                            <span className={`appt-chip appt-chip-status ${status === 'checked_in' || status === 'late' || status === 'pending' ? 'is-amber' : status === 'confirmed' ? 'is-blue' : status === 'completed' ? 'is-green' : status === 'in_consultation' ? 'is-purple' : 'is-red'}`}>{formatStatusLabel(selectedAppt.status)}</span>
+                            <span className={`appt-chip appt-chip-status ${displayStatus === 'checked_in' || displayStatus === 'late' || displayStatus === 'pending' ? 'is-amber' : displayStatus === 'confirmed' ? 'is-blue' : displayStatus === 'completed' ? 'is-green' : displayStatus === 'in_consultation' ? 'is-purple' : 'is-red'}`}>{formatStatusLabel(displayStatus)}</span>
                             <span className="appt-chip">{selectedAppt.appointment_type_name || 'Clinic appointment'}</span>
                             {selectedAppt.additional_information?.request_kind === 'advance' && <span className="appt-chip appt-chip-status is-amber">Advance request</span>}
                         </div>
@@ -451,15 +580,23 @@ export default function DoctorCalendar() {
                         {status === 'rejected' && <p className="cc-modal-error">This request was refused.{refusalEvent?.reason ? ` Reason: ${refusalEvent.reason}` : ''}</p>}
                         {status === 'cancelled' && <p className="cc-modal-note">This appointment was cancelled.{cancellationEvent?.reason ? ` Reason: ${cancellationEvent.reason}` : ''}</p>}
 
-                        {details?.history?.length > 0 && (
+                        {!detailsLoading && details && (
                             <div className="cc-modal-record">
                                 <strong>Appointment history</strong>
-                                {details.history.map(item => (
-                                    <p key={item.id} style={{ margin: '6px 0 0' }}>
+                                {appointmentHistory.length > 0 ? appointmentHistory.map(item => (
+                                    <button
+                                        type="button"
+                                        key={item.id}
+                                        className="cc-history-item"
+                                        onClick={() => setSelectedHistoryItem(item)}
+                                        aria-label={`View history details: ${item.previous_status ? `${formatStatusLabel(item.previous_status)} to ` : ''}${formatStatusLabel(item.new_status)}`}
+                                    >
                                         {item.previous_status ? `${formatStatusLabel(item.previous_status)} → ` : ''}{formatStatusLabel(item.new_status)}
                                         {item.reason ? ` — ${item.reason}` : ''} <small>({item.created_at ? new Date(item.created_at).toLocaleString('en-US') : ''})</small>
-                                    </p>
-                                ))}
+                                    </button>
+                                )) : (
+                                    <p style={{ margin: '6px 0 0' }}>No history</p>
+                                )}
                             </div>
                         )}
 
@@ -588,6 +725,98 @@ export default function DoctorCalendar() {
                     <div className="appt-modal-footer">
                         <span />
                         <button type="button" className="appt-done-btn" onClick={closeModal}>Done / Close</button>
+                    </div>
+                </div>
+            </div>
+        )}
+        {showFollowUps && (
+            <div className="cc-modal-overlay" onClick={event => { if (event.target === event.currentTarget) { setShowFollowUps(false); setAcceptingFollowUpId(''); } }}>
+                <div className="cc-modal" role="dialog" aria-modal="true" aria-labelledby="followup-title" style={{ width: 'min(560px, 100%)' }}>
+                    <div className="cc-modal-head">
+                        <h2 id="followup-title">Follow-up requests</h2>
+                        <button type="button" className="cc-navbtn" onClick={() => { setShowFollowUps(false); setAcceptingFollowUpId(''); }} aria-label="Close follow-up requests"><X size={18} /></button>
+                    </div>
+                    <div className="cc-modal-body">
+                        {followUpMessage && <p role="status" className="cc-modal-note" style={{ margin: 0 }}>{followUpMessage}</p>}
+                        {followUps.length === 0 ? (
+                            <p className="cc-empty" style={{ margin: 0 }}>No pending follow-up requests.</p>
+                        ) : (
+                            <div className="cc-followup-list">
+                                {followUps.map(followUp => (
+                                    <div key={followUp.id} className="cc-followup-entry">
+                                        <strong>{followUp.student_name || 'Student'}</strong>
+                                        <div className="cc-followup-meta">
+                                            {followUp.student_number || ''} · Follow-up to {followUp.reference_number || `#${followUp.appointment_id}`}
+                                            {followUp.original_appointment_date ? ` (${String(followUp.original_appointment_date).slice(0, 10)})` : ''}
+                                            {followUp.appointment_type_name ? ` · ${followUp.appointment_type_name}` : ''}
+                                        </div>
+                                        {followUp.recommendation && <p>{followUp.recommendation}</p>}
+                                        {followUp.requested_date && <p>Requested date: {String(followUp.requested_date).slice(0, 10)}</p>}
+                                        {String(acceptingFollowUpId) === String(followUp.id) ? (
+                                            <form className="cc-followup-form" onSubmit={event => acceptFollowUp(event, followUp)}>
+                                                <label>Assign your clinic schedule
+                                                    <select
+                                                        required
+                                                        value={followUpForm.schedule_id}
+                                                        onChange={event => {
+                                                            const schedule = ownSchedules.find(item => String(item.id) === event.target.value) || null;
+                                                            setFollowUpForm({ schedule_id: event.target.value, ...followUpDefaultsFor(schedule) });
+                                                        }}
+                                                    >
+                                                        <option value="">Choose your schedule</option>
+                                                        {ownSchedules.map(item => <option key={item.id} value={item.id}>{item.is_recurring ? `${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(item.weekday)]}s (weekly)` : String(item.available_date).slice(0, 10)} · {formatTime12(item.start_time)}–{formatTime12(item.end_time)}</option>)}
+                                                    </select>
+                                                </label>
+                                                {ownSchedules.length === 0 && <p style={{ margin: 0, fontSize: '0.82rem' }}>No schedules are available for your account yet. Add one under Clinic Availability.</p>}
+                                                <span className="cc-followup-datetime">
+                                                    <label>Date
+                                                        <input type="date" required value={followUpForm.appointment_date} onChange={event => setFollowUpForm(current => ({ ...current, appointment_date: event.target.value }))} />
+                                                    </label>
+                                                    <label>Time
+                                                        <input type="time" lang="en-US" required value={followUpForm.appointment_time} onChange={event => setFollowUpForm(current => ({ ...current, appointment_time: event.target.value }))} />
+                                                    </label>
+                                                </span>
+                                                <span className="cc-followup-actions">
+                                                    <button type="submit" className="submit-btn" disabled={busyFollowUpId === String(followUp.id)}>{busyFollowUpId === String(followUp.id) ? 'Saving…' : 'Accept & assign schedule'}</button>
+                                                    <button type="button" className="action-view-btn" disabled={busyFollowUpId === String(followUp.id)} onClick={() => setAcceptingFollowUpId('')}>Back</button>
+                                                </span>
+                                            </form>
+                                        ) : (
+                                            <span className="cc-followup-actions">
+                                                <button type="button" className="submit-btn" disabled={busyFollowUpId === String(followUp.id)} onClick={() => openAcceptFollowUp(followUp)}>Accept</button>
+                                                <button type="button" className="action-view-btn" disabled={busyFollowUpId === String(followUp.id)} onClick={() => declineFollowUp(followUp)}>Decline</button>
+                                            </span>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        )}
+        {selectedHistoryItem && (
+            <div className="cc-modal-overlay" style={{ zIndex: 1300 }} onClick={event => { if (event.target === event.currentTarget) setSelectedHistoryItem(null); }}>
+                <div className="cc-modal" role="dialog" aria-modal="true" aria-labelledby="history-detail-title">
+                    <div className="cc-modal-head">
+                        <h2 id="history-detail-title">Appointment History Details</h2>
+                        <button type="button" className="cc-navbtn" onClick={() => setSelectedHistoryItem(null)} aria-label="Close history details"><X size={18} /></button>
+                    </div>
+                    <div className="cc-modal-body">
+                        <dl className="cc-fields">
+                            <div><dt>Event</dt><dd>{selectedHistoryItem.event_type ? formatStatusLabel(selectedHistoryItem.event_type) : 'Status change'}</dd></div>
+                            <div><dt>Previous Status</dt><dd>{selectedHistoryItem.previous_status ? formatStatusLabel(selectedHistoryItem.previous_status) : '—'}</dd></div>
+                            <div><dt>New Status</dt><dd>{selectedHistoryItem.new_status ? formatStatusLabel(selectedHistoryItem.new_status) : '—'}</dd></div>
+                            <div><dt>Date &amp; Time</dt><dd>{selectedHistoryItem.created_at ? new Date(selectedHistoryItem.created_at).toLocaleString('en-US') : '—'}</dd></div>
+                            <div><dt>Actor</dt><dd>{selectedHistoryItem.actor_name || '—'}{selectedHistoryItem.actor_role ? ` (${formatStatusLabel(selectedHistoryItem.actor_role)})` : ''}</dd></div>
+                            <div><dt>Reason</dt><dd>{selectedHistoryItem.reason || '—'}</dd></div>
+                            {selectedHistoryItem.metadata && typeof selectedHistoryItem.metadata === 'object' && Object.keys(selectedHistoryItem.metadata).length > 0 && (
+                                <div><dt>Additional Details</dt><dd>{Object.entries(selectedHistoryItem.metadata).map(([key, value]) => `${formatStatusLabel(key)}: ${typeof value === 'object' ? JSON.stringify(value) : value}`).join(' · ')}</dd></div>
+                            )}
+                        </dl>
+                        <div className="cc-detail-actions">
+                            <button type="button" className="action-view-btn" onClick={() => setSelectedHistoryItem(null)}>Close</button>
+                        </div>
                     </div>
                 </div>
             </div>

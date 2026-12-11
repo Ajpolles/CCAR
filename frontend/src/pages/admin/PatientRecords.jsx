@@ -43,6 +43,7 @@ export default function PatientRecords() {
     const [studentHistory, setStudentHistory] = useState([]);
     const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
     const [historyLoading, setHistoryLoading] = useState(false);
+    const [selectedHistoryAppt, setSelectedHistoryAppt] = useState(null);
     const [patientDocuments, setPatientDocuments] = useState([]);
     const [documentsError, setDocumentsError] = useState('');
     const [uploadingDocument, setUploadingDocument] = useState(false);
@@ -117,6 +118,7 @@ export default function PatientRecords() {
     // Opens Read-Only History Modal
     const handleViewDetails = async (student) => {
         setSelectedStudent(student);
+        setSelectedHistoryAppt(null);
         setIsHistoryModalOpen(true);
         setHistoryLoading(true);
         try {
@@ -138,11 +140,19 @@ export default function PatientRecords() {
     };
 
     useEffect(() => {
-        if (!isHistoryModalOpen) return;
-        const onKey = (event) => { if (event.key === 'Escape') setIsHistoryModalOpen(false); };
+        if (!isHistoryModalOpen && !selectedHistoryAppt) return;
+        const onKey = (event) => {
+            if (event.key !== 'Escape') return;
+            if (selectedHistoryAppt) setSelectedHistoryAppt(null);
+            else setIsHistoryModalOpen(false);
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [isHistoryModalOpen]);
+    }, [isHistoryModalOpen, selectedHistoryAppt]);
+
+    // A request that is still pending staff review is not history yet:
+    // keep it out of the appointment history and show "No history" instead.
+    const visibleHistory = studentHistory.filter(appt => String(appt.status || '').toLowerCase() !== 'pending');
 
     const uploadPatientDocument = async event => {
         const file = event.target.files?.[0];
@@ -347,7 +357,7 @@ export default function PatientRecords() {
                             <div><strong>Name:</strong> {selectedStudent?.full_name || '—'}</div>
                             <div><strong>Student Number:</strong> {selectedStudent?.student_number || '—'}</div>
                             <div><strong>Course / Year:</strong> {selectedStudent?.course} - {selectedStudent?.year_level}</div>
-                            <div><strong>Total Recorded Visits:</strong> {studentHistory.length}</div>
+                            <div><strong>Total Recorded Visits:</strong> {visibleHistory.length}</div>
                         </div>
 
                         <div className="pr-table-wrap">
@@ -357,14 +367,15 @@ export default function PatientRecords() {
                                         <th>Visit Date &amp; Time</th>
                                         <th>Reason &amp; Findings</th>
                                         <th>Status</th>
+                                        <th>Details</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {historyLoading ? (
-                                        <tr><td colSpan="3" className="pr-empty">Loading medical history…</td></tr>
-                                    ) : studentHistory.length > 0 ? (
-                                        studentHistory.map(appt => (
-                                            <tr key={appt.id}>
+                                        <tr><td colSpan="4" className="pr-empty">Loading medical history…</td></tr>
+                                    ) : visibleHistory.length > 0 ? (
+                                        visibleHistory.map(appt => (
+                                            <tr key={appt.id} className="pr-history-row" onClick={() => setSelectedHistoryAppt(appt)}>
                                                 <td>
                                                     <div style={{ fontWeight: '600' }}>{appt.appointment_date ? new Date(appt.appointment_date).toLocaleDateString() : '—'}</div>
                                                     <div style={{ fontSize: '0.85em', color: '#8a93b8' }}>{formatTime(appt.appointment_time)}</div>
@@ -385,10 +396,15 @@ export default function PatientRecords() {
                                                         {formatStatusLabel(appt.status)}
                                                     </span>
                                                 </td>
+                                                <td>
+                                                    <button type="button" className="pr-view-btn" aria-label={`View appointment details for ${appt.appointment_date || 'visit'}`} onClick={(event) => { event.stopPropagation(); setSelectedHistoryAppt(appt); }}>
+                                                        <Eye size={14} /> View details
+                                                    </button>
+                                                </td>
                                             </tr>
                                         ))
                                     ) : (
-                                        <tr><td colSpan="3" className="pr-empty">No medical history found for this student.</td></tr>
+                                        <tr><td colSpan="4" className="pr-empty">No history</td></tr>
                                     )}
                                 </tbody>
                             </table>
@@ -405,6 +421,55 @@ export default function PatientRecords() {
                                 <button type="button" onClick={() => { if (window.confirm(`Delete ${document.file_name}?`)) deletePatientDocument(document); }} style={{ marginLeft: 8 }}>Delete</button>
                             </li>)}</ul> : <p>No patient documents uploaded.</p>}
                         </section>
+                    </div>
+                </div>
+            )}
+
+            {/* --- Appointment History Detail Modal/Card --- */}
+            {selectedHistoryAppt && (
+                <div className="pr-modal-overlay pr-detail-overlay" onClick={event => { if (event.target === event.currentTarget) setSelectedHistoryAppt(null); }}>
+                    <div className="pr-modal-content" role="dialog" aria-modal="true" aria-labelledby="history-detail-title">
+                        <div className="pr-modal-head">
+                            <h2 id="history-detail-title"><FileText size={20} style={{ verticalAlign: -4, marginRight: 8 }} />Appointment History Details</h2>
+                            <button type="button" className="pr-modal-close" aria-label="Close appointment details" onClick={() => setSelectedHistoryAppt(null)}><X size={18} /></button>
+                        </div>
+
+                        <div className="pr-subtitle-grid">
+                            <div><strong>Patient:</strong> {selectedStudent?.full_name || '—'}</div>
+                            <div><strong>Student Number:</strong> {selectedStudent?.student_number || '—'}</div>
+                            <div><strong>Course / Year:</strong> {selectedStudent?.course || '—'} - {selectedStudent?.year_level || '—'}</div>
+                            <div><strong>Contact:</strong> {selectedStudent?.contact_number || '—'}</div>
+                        </div>
+
+                        <dl className="pr-detail-grid">
+                            <div><dt>Reference Number</dt><dd>{selectedHistoryAppt.reference_number || `#${selectedHistoryAppt.id}`}</dd></div>
+                            <div><dt>Status</dt><dd><span className={`status-badge badge-${(selectedHistoryAppt.status || 'unknown').toLowerCase()}`}>{formatStatusLabel(selectedHistoryAppt.status)}</span></dd></div>
+                            <div><dt>Appointment Date</dt><dd>{selectedHistoryAppt.appointment_date ? new Date(selectedHistoryAppt.appointment_date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : '—'}</dd></div>
+                            <div><dt>Appointment Time</dt><dd>{formatTime(selectedHistoryAppt.appointment_time)}</dd></div>
+                            <div><dt>Appointment Type</dt><dd>{selectedHistoryAppt.appointment_type_name || 'Clinic appointment'}</dd></div>
+                            <div><dt>Healthcare Provider</dt><dd>{`${selectedHistoryAppt.admin_first_name || ''} ${selectedHistoryAppt.admin_last_name || ''}`.trim() || '—'}</dd></div>
+                            <div><dt>Attendance</dt><dd>{selectedHistoryAppt.attendance_status ? formatStatusLabel(selectedHistoryAppt.attendance_status) : '—'}{selectedHistoryAppt.checked_in_at ? ` · ${new Date(selectedHistoryAppt.checked_in_at).toLocaleString('en-US')}` : ''}</dd></div>
+                            <div><dt>Record Status</dt><dd>{selectedHistoryAppt.record_status ? formatStatusLabel(selectedHistoryAppt.record_status) : '—'}</dd></div>
+                            <div className="pr-detail-wide"><dt>Reason for Visit</dt><dd>{selectedHistoryAppt.reason || '—'}</dd></div>
+                            {selectedHistoryAppt.additional_information?.urgency === 'urgent' && <div className="pr-detail-wide"><dt>Urgency</dt><dd>Urgent concern</dd></div>}
+                            {selectedHistoryAppt.chief_complaint && <div className="pr-detail-wide"><dt>Chief Complaint</dt><dd>{selectedHistoryAppt.chief_complaint}</dd></div>}
+                            {selectedHistoryAppt.history_of_present_illness && <div className="pr-detail-wide"><dt>History of Present Illness</dt><dd>{selectedHistoryAppt.history_of_present_illness}</dd></div>}
+                            {selectedHistoryAppt.relevant_medical_history && <div className="pr-detail-wide"><dt>Relevant Medical History</dt><dd>{selectedHistoryAppt.relevant_medical_history}</dd></div>}
+                            {selectedHistoryAppt.vital_signs && typeof selectedHistoryAppt.vital_signs === 'object' && Object.keys(selectedHistoryAppt.vital_signs).length > 0 && (
+                                <div className="pr-detail-wide"><dt>Vital Signs</dt><dd>{Object.entries(selectedHistoryAppt.vital_signs).map(([key, value]) => `${formatStatusLabel(key)}: ${value}`).join(' · ')}</dd></div>
+                            )}
+                            {selectedHistoryAppt.clinical_assessment && <div className="pr-detail-wide"><dt>Clinical Assessment</dt><dd>{selectedHistoryAppt.clinical_assessment}</dd></div>}
+                            <div className="pr-detail-wide"><dt>Diagnosis / Findings</dt><dd>{selectedHistoryAppt.diagnosis_notes || selectedHistoryAppt.diagnosis || 'No consultation records documented yet.'}</dd></div>
+                            <div className="pr-detail-wide"><dt>Consultation Notes</dt><dd>{selectedHistoryAppt.consultation_notes || '—'}</dd></div>
+                            {selectedHistoryAppt.treatment && <div className="pr-detail-wide"><dt>Treatment</dt><dd>{selectedHistoryAppt.treatment}</dd></div>}
+                            {selectedHistoryAppt.medication_information && <div className="pr-detail-wide"><dt>Medication Information</dt><dd>{selectedHistoryAppt.medication_information}</dd></div>}
+                            {selectedHistoryAppt.instructions && <div className="pr-detail-wide"><dt>Instructions</dt><dd>{selectedHistoryAppt.instructions}</dd></div>}
+                            {selectedHistoryAppt.follow_up_recommendation && <div className="pr-detail-wide"><dt>Follow-up Recommendation</dt><dd>{selectedHistoryAppt.follow_up_recommendation}</dd></div>}
+                            {selectedHistoryAppt.finalized_at && <div><dt>Finalized At</dt><dd>{new Date(selectedHistoryAppt.finalized_at).toLocaleString('en-US')}</dd></div>}
+                            {selectedHistoryAppt.appointment_created_at && <div><dt>Booked At</dt><dd>{new Date(selectedHistoryAppt.appointment_created_at).toLocaleString('en-US')}</dd></div>}
+                        </dl>
+
+                        <button type="button" className="pr-btn-secondary" onClick={() => setSelectedHistoryAppt(null)}>Close</button>
                     </div>
                 </div>
             )}

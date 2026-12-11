@@ -280,6 +280,31 @@
 .cc-modal-record { background: #f6f8ff; border: 1px solid #e3e7f7; border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; }
 .cc-modal-record label { display: grid; gap: 4px; font-size: 0.85rem; }
 .cc-modal-record select, .cc-modal-record textarea, .cc-modal-record input { width: 100%; }
+.cc-history-item {
+    text-align: left; border: 1px solid transparent; background: transparent; border-radius: 8px;
+    padding: 4px 6px; margin: 0 -6px; cursor: pointer; color: #39406b; font: inherit;
+}
+.cc-history-item:hover { background: #ffffff; border-color: #e3e7f7; }
+.cc-followup-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: calc(100% - 20px); margin: 8px 10px 4px; padding: 8px 12px;
+    border: 1px solid #dbe7fd; border-radius: 10px; background: #eef4fe; color: #0b4fd6;
+    font-size: 0.85rem; font-weight: 600; cursor: pointer;
+}
+.cc-followup-btn:hover { background: #dbe7fd; }
+.cc-followup-count {
+    background: #2f6fed; color: #ffffff; border-radius: 999px;
+    padding: 1px 8px; font-size: 0.75rem; font-weight: 700;
+}
+.cc-followup-list { display: grid; gap: 8px; }
+.cc-followup-entry { background: #f6f8ff; border: 1px solid #e3e7f7; border-radius: 10px; padding: 10px 12px; font-size: 0.85rem; }
+.cc-followup-entry p { margin: 4px 0 0; }
+.cc-followup-meta { color: #5a648c; font-size: 0.8rem; margin-top: 2px; }
+.cc-followup-form { display: grid; gap: 6px; margin-top: 8px; }
+.cc-followup-form label { display: grid; gap: 4px; font-size: 0.85rem; }
+.cc-followup-form select, .cc-followup-form input { width: 100%; box-sizing: border-box; }
+.cc-followup-datetime { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cc-followup-actions { display: inline-flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 
 @media (max-width: 900px) {
     .cc-body { flex-direction: column; }

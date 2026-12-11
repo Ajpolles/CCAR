@@ -427,6 +427,9 @@ export default function StudentCalendar() {
                                 {details.record.clinical_assessment && <p>Assessment: {details.record.clinical_assessment}</p>}
                                 {details.record.instructions && <p>Instructions: {details.record.instructions}</p>}
                                 {details.record.follow_up_recommendation && <p>Follow-up: {details.record.follow_up_recommendation}</p>}
+                                <div className="cc-detail-actions">
+                                    <button type="button" className="action-view-btn" onClick={() => navigate(`/student/records?appointment_id=${selectedAppt.id}`)}>View record</button>
+                                </div>
                             </div>
                         )}
 

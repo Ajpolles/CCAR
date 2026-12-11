@@ -350,23 +350,59 @@ const removeFromWaitingQueue = async (client, { appointmentId, actorId, actorRol
 // and related student records. Role authorization (authorizeRole) and
 // clinical_record_read audit logging remain enforced at the routes below.
 
-const addToWaitingQueue = async (client, { appointmentId, date, actorId, actorRole }) => {
+// The queue is for the day the student actually arrived and was checked
+// in, not the booked appointment_date: staff can record attendance on a
+// different day than the scheduled date, and that student belongs in
+// today's queue (the Waiting Queue page defaults to today).
+const addToWaitingQueue = async (client, { appointmentId, actorId, actorRole }) => {
+    const { rows: [{ queue_date: date }] } = await client.query('SELECT CURRENT_DATE::text AS queue_date');
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', ['clinic-waiting-queue', date]);
-    const existing = await client.query('SELECT id FROM clinic_waiting_queue WHERE appointment_id=$1', [appointmentId]);
-    if (existing.rows[0]) return existing.rows[0];
+    const existing = await client.query(
+        `SELECT id, status, queue_date::text AS queue_date FROM clinic_waiting_queue WHERE appointment_id=$1 FOR UPDATE`,
+        [appointmentId]
+    );
     const position = await client.query(
         `SELECT COALESCE(MAX(position), 0)::int + 1 AS next_position
          FROM clinic_waiting_queue WHERE queue_date=$1::date AND status IN ('waiting','called','in_consultation')`, [date]
     );
+    const recordHistory = (queueEntryId, previousStatus, newStatus) => client.query(
+        `INSERT INTO clinic_waiting_queue_history (queue_entry_id, previous_status, new_status, actor_id, actor_role)
+         VALUES ($1, $2, $3, $4, $5)`, [queueEntryId, previousStatus, newStatus, actorId, actorRole]
+    );
+    if (existing.rows[0]) {
+        const entry = existing.rows[0];
+        // Already actively queued for today: nothing to do (unique
+        // appointment_id means this single row is the only entry ever).
+        if (['waiting', 'called', 'in_consultation'].includes(entry.status) && entry.queue_date === date) return entry;
+        if (['waiting', 'called', 'in_consultation'].includes(entry.status)) {
+            // Checked in on an earlier/later day than queued: move the
+            // active entry to today's queue, keeping its call state.
+            const { rows } = await client.query(
+                `UPDATE clinic_waiting_queue SET queue_date=$1::date, position=$2, added_by=$3
+                 WHERE id=$4 RETURNING id, appointment_id, queue_date::text AS queue_date, position, status, created_at`,
+                [date, position.rows[0].next_position, actorId, entry.id]
+            );
+            await recordHistory(entry.id, entry.status, entry.status);
+            return rows[0];
+        }
+        // Removed/completed entry from a previous attendance record:
+        // revive it as today's waiting entry instead of returning a
+        // dead row the queue listing can never show.
+        const { rows } = await client.query(
+            `UPDATE clinic_waiting_queue SET status='waiting', queue_date=$1::date, position=$2, added_by=$3,
+                    assigned_staff_id=NULL, called_at=NULL, removed_at=NULL, removal_reason=NULL
+             WHERE id=$4 RETURNING id, appointment_id, queue_date::text AS queue_date, position, status, created_at`,
+            [date, position.rows[0].next_position, actorId, entry.id]
+        );
+        await recordHistory(entry.id, entry.status, 'waiting');
+        return rows[0];
+    }
     const { rows } = await client.query(
         `INSERT INTO clinic_waiting_queue (appointment_id, queue_date, position, added_by)
          VALUES ($1, $2::date, $3, $4) RETURNING id, appointment_id, queue_date::text AS queue_date, position, status, created_at`,
         [appointmentId, date, position.rows[0].next_position, actorId]
     );
-    await client.query(
-        `INSERT INTO clinic_waiting_queue_history (queue_entry_id, new_status, actor_id, actor_role)
-         VALUES ($1, 'waiting', $2, $3)`, [rows[0].id, actorId, actorRole]
-    );
+    await recordHistory(rows[0].id, null, 'waiting');
     return rows[0];
 };
 
@@ -680,7 +716,7 @@ app.post('/api/appointments/:id/check-in', authenticateToken, authorizeRole(['st
              RETURNING id, appointment_id, status, checked_in_at, reason, updated_at`, [Number(req.params.id), req.user.id]
         );
         await recordAttendanceEvent(client, { appointmentId: Number(req.params.id), newStatus: 'checked_in', actorId: req.user.id, actorRole: req.user.role });
-        const queueEntry = await addToWaitingQueue(client, { appointmentId: Number(req.params.id), date: appointment.rows[0].appointment_date,
+        const queueEntry = await addToWaitingQueue(client, { appointmentId: Number(req.params.id),
             actorId: req.user.id, actorRole: req.user.role });
         await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'appointment_self_checked_in', $3)`,
             [req.user.id, req.user.role, JSON.stringify({ appointment_id: Number(req.params.id) })]);
@@ -752,7 +788,7 @@ app.put('/api/admin/appointments/:id/attendance', authenticateToken, authorizeRo
         await recordAttendanceEvent(client, { appointmentId: Number(req.params.id), previousStatus: current.rows[0]?.status,
             newStatus: status, actorId: req.user.id, actorRole: req.user.role, reason });
         const queueEntry = ['checked_in', 'late'].includes(status)
-            ? await addToWaitingQueue(client, { appointmentId: Number(req.params.id), date: appointment.rows[0].appointment_date,
+            ? await addToWaitingQueue(client, { appointmentId: Number(req.params.id),
                 actorId: req.user.id, actorRole: req.user.role })
             : null;
         await client.query(`INSERT INTO activity_logs (actor_id, actor_role, action, details) VALUES ($1, $2, 'appointment_attendance_updated', $3)`,
@@ -794,6 +830,11 @@ app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['admin', '
     const date = req.query.date;
     if (date && !isValidDateOnly(date)) return res.status(400).json({ error: 'Choose a valid queue date' });
     try {
+        // Each staff member (admin) sees only students whose appointment is
+        // assigned to them: via the booked schedule (staff_schedules.user_id)
+        // or, once a consultation starts, queue.assigned_staff_id. Students
+        // booked to another staff member never appear in their queue;
+        // super_admin keeps the clinic-wide view.
         const { rows } = await pool.query(
             `SELECT q.id AS queue_entry_id, q.appointment_id, q.queue_date::text AS queue_date, q.position,
                     q.status AS queue_status, q.created_at AS queue_entered_at, q.called_at,
@@ -802,14 +843,19 @@ app.get('/api/admin/waiting-queue', authenticateToken, authorizeRole(['admin', '
                     a.appointment_time::text AS appointment_time, a.status AS appointment_status,
                     ar.status AS attendance_status, ar.checked_in_at,
                     s.student_number, concat_ws(' ', s.first_name, s.last_name) AS student_name,
-                    t.name AS appointment_type_name, staff.first_name AS staff_first_name, staff.last_name AS staff_last_name
+                    t.name AS appointment_type_name,
+                    COALESCE(ss.user_id, q.assigned_staff_id) AS assigned_staff_id,
+                    staff.first_name AS staff_first_name, staff.last_name AS staff_last_name
              FROM clinic_waiting_queue q JOIN appointments a ON a.id=q.appointment_id
              JOIN users s ON s.user_id=a.user_id
+             LEFT JOIN staff_schedules ss ON ss.id=a.schedule_id
              LEFT JOIN appointment_attendance ar ON ar.appointment_id=a.id
              LEFT JOIN appointment_types t ON t.id=a.appointment_type_id
-             LEFT JOIN users staff ON staff.user_id=q.assigned_staff_id
+             LEFT JOIN users staff ON staff.user_id=COALESCE(ss.user_id, q.assigned_staff_id)
              WHERE q.queue_date=COALESCE($1::date, CURRENT_DATE) AND q.status IN ('waiting','called','in_consultation')
-             ORDER BY q.position, q.created_at, q.id`, [date || null]
+                   AND ($2::boolean OR ss.user_id=$3 OR q.assigned_staff_id=$3)
+             ORDER BY q.position, q.created_at, q.id`,
+            [date || null, req.user.role === 'super_admin', req.user.id]
         );
         res.json(rows);
     } catch (error) {
@@ -824,12 +870,17 @@ app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorize
         await client.query('BEGIN');
         const appointmentResult = await client.query(
             `SELECT a.id, a.appointment_date::text AS appointment_date, a.status,
-                    ar.status AS attendance_status
+                    ar.status AS attendance_status, CURRENT_DATE::text AS queue_date,
+                    ss.user_id AS assigned_staff_id
              FROM appointments a LEFT JOIN appointment_attendance ar ON ar.appointment_id=a.id
+             LEFT JOIN staff_schedules ss ON ss.id=a.schedule_id
              WHERE a.id=$1 FOR UPDATE OF a`, [Number(req.params.appointmentId)]
         );
         const appointment = appointmentResult.rows[0];
-        if (!appointment || !['pending','confirmed'].includes(appointment.status)) {
+        // Staff may only queue students booked to them (super_admin: anyone).
+        const notYours = appointment && req.user.role !== 'super_admin'
+            && String(appointment.assigned_staff_id ?? '') !== String(req.user.id);
+        if (!appointment || notYours || !['pending','confirmed'].includes(appointment.status)) {
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Appointment not found or not eligible for the waiting queue' });
         }
@@ -837,16 +888,16 @@ app.post('/api/admin/waiting-queue/:appointmentId', authenticateToken, authorize
             await client.query('ROLLBACK');
             return res.status(409).json({ error: 'Record student attendance before adding the appointment to the queue' });
         }
-        await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', ['clinic-waiting-queue', appointment.appointment_date]);
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', ['clinic-waiting-queue', appointment.queue_date]);
         const position = await client.query(
             `SELECT COALESCE(MAX(position), 0)::int + 1 AS next_position
-             FROM clinic_waiting_queue WHERE queue_date=$1::date AND status IN ('waiting','called')`, [appointment.appointment_date]
+             FROM clinic_waiting_queue WHERE queue_date=$1::date AND status IN ('waiting','called','in_consultation')`, [appointment.queue_date]
         );
         const { rows } = await client.query(
             `INSERT INTO clinic_waiting_queue (appointment_id, queue_date, position, added_by)
              VALUES ($1, $2::date, $3, $4)
              RETURNING id, appointment_id, queue_date::text AS queue_date, position, status, created_at`,
-            [appointment.id, appointment.appointment_date, position.rows[0].next_position, req.user.id]
+            [appointment.id, appointment.queue_date, position.rows[0].next_position, req.user.id]
         );
         await client.query(
             `INSERT INTO clinic_waiting_queue_history (queue_entry_id, new_status, actor_id, actor_role)
@@ -875,8 +926,18 @@ app.patch('/api/admin/waiting-queue/:entryId/status', authenticateToken, authori
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
-        const current = await client.query('SELECT id, appointment_id, status FROM clinic_waiting_queue WHERE id=$1 FOR UPDATE', [Number(req.params.entryId)]);
-        if (!current.rows[0] || current.rows[0].status === 'removed') {
+        const current = await client.query(
+            `SELECT q.id, q.appointment_id, q.status, q.assigned_staff_id AS queue_staff_id,
+                    ss.user_id AS assigned_staff_id
+             FROM clinic_waiting_queue q
+             JOIN appointments a ON a.id=q.appointment_id
+             LEFT JOIN staff_schedules ss ON ss.id=a.schedule_id
+             WHERE q.id=$1 FOR UPDATE OF q`, [Number(req.params.entryId)]);
+        // Staff may only act on queue entries for students booked to them.
+        const notYours = current.rows[0] && req.user.role !== 'super_admin'
+            && String(current.rows[0].assigned_staff_id ?? '') !== String(req.user.id)
+            && String(current.rows[0].queue_staff_id ?? '') !== String(req.user.id);
+        if (!current.rows[0] || notYours || current.rows[0].status === 'removed') {
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Active queue entry not found' });
         }
@@ -3768,19 +3829,41 @@ app.get(
         if (!accountIdIsValid(req.params.id)) return res.status(400).json({ error: 'Student ID is invalid' });
         try {
             const { rows } = await pool.query(
-                `SELECT 
+                `SELECT
                     a.id, pr.id AS record_id,
-                    a.appointment_date, 
-                    a.appointment_time, 
-                    a.reason, 
-                    a.status, 
-                    ad.first_name AS admin_first_name, 
+                    a.reference_number,
+                    a.appointment_date,
+                    a.appointment_time,
+                    a.reason,
+                    a.status,
+                    a.additional_information,
+                    a.created_at AS appointment_created_at,
+                    a.updated_at AS appointment_updated_at,
+                    t.name AS appointment_type_name,
+                    COALESCE(att.status, 'not_checked_in') AS attendance_status,
+                    att.checked_in_at,
+                    ad.first_name AS admin_first_name,
                     ad.last_name AS admin_last_name,
                     pr.diagnosis_notes,
-                    pr.consultation_notes
+                    pr.consultation_notes,
+                    pr.chief_complaint,
+                    pr.history_of_present_illness,
+                    pr.relevant_medical_history,
+                    pr.vital_signs,
+                    pr.clinical_assessment,
+                    pr.diagnosis,
+                    pr.treatment,
+                    pr.medication_information,
+                    pr.instructions,
+                    pr.follow_up_recommendation,
+                    pr.record_status,
+                    pr.finalized_at,
+                    pr.created_at AS record_created_at
                  FROM appointments a
                  LEFT JOIN staff_schedules ss ON a.schedule_id = ss.id
                  LEFT JOIN users ad ON ss.user_id = ad.user_id
+                 LEFT JOIN appointment_types t ON t.id = a.appointment_type_id
+                 LEFT JOIN appointment_attendance att ON att.appointment_id = a.id
                  LEFT JOIN patient_records pr ON a.id = pr.appointment_id
                  WHERE a.user_id = $1
                  ORDER BY a.appointment_date DESC, a.appointment_time DESC`,
@@ -4201,7 +4284,7 @@ app.post('/api/appointments/:id/follow-ups', authenticateToken, authorizeRole(['
         const admins = await client.query("SELECT user_id FROM users WHERE role='admin' AND is_active=TRUE");
         for (const admin of admins.rows) await createNotification(client, {
             userId: admin.user_id, appointmentId: appointment.rows[0].id, type: 'follow_up_requested',
-            title: 'Follow-up appointment requested', message: 'A student requested follow-up care. Review the request in Follow-ups.',
+            title: 'Follow-up appointment requested', message: 'A student requested follow-up care. Review the request in Appointments.',
             dedupeKey: `follow-up:${rows[0].id}:admin:${admin.user_id}`
         });
         await client.query('COMMIT');
@@ -4249,9 +4332,13 @@ app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin', 'sup
     if (status && !['requested', 'scheduled', 'declined', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Follow-up status filter is invalid' });
     try {
         const { rows } = await pool.query(
-            `SELECT f.*, a.reference_number, s.student_number, concat_ws(' ', s.first_name, s.last_name) AS student_name
+            `SELECT f.*, a.reference_number, a.appointment_date::text AS original_appointment_date,
+                    a.reason AS original_reason, a.status AS original_status,
+                    t.name AS appointment_type_name,
+                    s.student_number, concat_ws(' ', s.first_name, s.last_name) AS student_name
              FROM appointment_follow_ups f JOIN appointments a ON a.id=f.appointment_id
              JOIN users s ON s.user_id=f.requested_by
+             LEFT JOIN appointment_types t ON t.id=a.appointment_type_id
              WHERE ($1::varchar IS NULL OR f.status=$1)
              ORDER BY (f.status='requested') DESC, f.created_at, f.id`, [status || null]
         );
@@ -4266,12 +4353,19 @@ app.get('/api/admin/follow-ups', authenticateToken, authorizeRole(['admin', 'sup
 });
 
 app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['admin', 'super_admin']), async (req, res) => {
-    const { status, related_appointment_id, reason } = req.body || {};
+    const { status, related_appointment_id, reason, schedule_id, appointment_date, appointment_time } = req.body || {};
+    // Accepting a follow-up assigns the schedule: staff pick a clinic
+    // schedule (schedule_id, with optional preferred date/time) and the
+    // follow-up appointment is booked on it. Linking an existing pending/
+    // confirmed appointment of the student remains supported.
+    const assigningSchedule = accountIdIsValid(String(schedule_id ?? ''));
     if (!accountIdIsValid(req.params.id) || !['scheduled', 'declined'].includes(status)
-        || (status === 'scheduled' && !accountIdIsValid(String(related_appointment_id ?? '')))
+        || (status === 'scheduled' && !assigningSchedule && !accountIdIsValid(String(related_appointment_id ?? '')))
+        || (status === 'scheduled' && assigningSchedule && appointment_date !== undefined && !isValidDateOnly(appointment_date))
+        || (status === 'scheduled' && assigningSchedule && appointment_time !== undefined && !isValidTime(appointment_time))
         || (reason !== undefined && (typeof reason !== 'string' || reason.length > 1000))
         || (status === 'declined' && !hasText(reason))) {
-        return res.status(400).json({ error: 'Choose scheduled with an existing appointment, or declined with a reason' });
+        return res.status(400).json({ error: 'Choose scheduled with a clinic schedule (or an existing appointment), or declined with a reason' });
     }
     const client = await pool.connect();
     try {
@@ -4281,20 +4375,123 @@ app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['admin'
             await client.query('ROLLBACK');
             return res.status(404).json({ error: 'Open follow-up request not found' });
         }
-        if (status === 'scheduled') {
+        let createdAppointment = null;
+        if (status === 'scheduled' && assigningSchedule) {
+            const followUp = current.rows[0];
+            const original = await client.query(
+                `SELECT user_id, appointment_type_id FROM appointments WHERE id=$1`, [followUp.appointment_id]
+            );
+            const scheduleResult = await client.query(
+                `SELECT ss.id, ss.user_id AS staff_id, ss.available_date::text AS available_date,
+                        ss.weekday, ss.is_recurring, ss.start_time::text AS start_time,
+                        ss.end_time::text AS end_time, ss.is_available, u.is_active AS staff_is_active
+                 FROM staff_schedules ss JOIN users u ON u.user_id=ss.user_id WHERE ss.id=$1 FOR SHARE OF ss`,
+                [Number(schedule_id)]
+            );
+            const schedule = scheduleResult.rows[0];
+            const typeResult = original.rows[0] ? await client.query(
+                `SELECT duration_minutes, capacity_per_slot, scheduling_restrictions FROM appointment_types WHERE id=$1`,
+                [original.rows[0].appointment_type_id]
+            ) : { rows: [] };
+            if (!original.rows[0] || !schedule || !schedule.is_available || !schedule.staff_is_active || !typeResult.rows[0]) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'Choose an available clinic schedule to assign to this follow-up' });
+            }
+            // Only the logged-in staff member's own schedules are available
+            // for assignment (super_admin keeps the clinic-wide list).
+            if (req.user.role !== 'super_admin' && String(schedule.staff_id) !== String(req.user.id)) {
+                await client.query('ROLLBACK');
+                return res.status(403).json({ error: 'You can only assign your own clinic schedules to this follow-up' });
+            }
+            const type = typeResult.rows[0];
+            const { rows: [{ today }] } = await client.query('SELECT CURRENT_DATE::text AS today');
+            const parseDateOnly = value => {
+                const [y, m, d] = String(value).slice(0, 10).split('-').map(Number);
+                return new Date(Date.UTC(y, m - 1, d));
+            };
+            const formatDateOnly = dateObj => dateObj.toISOString().slice(0, 10);
+            let adjustedDate;
+            if (schedule.is_recurring === true) {
+                const targetWeekday = Number(schedule.weekday);
+                const cursor = parseDateOnly(isValidDateOnly(appointment_date) ? appointment_date : today);
+                cursor.setUTCDate(cursor.getUTCDate() + ((targetWeekday - cursor.getUTCDay() + 7) % 7));
+                while (formatDateOnly(cursor) < today) cursor.setUTCDate(cursor.getUTCDate() + 7);
+                adjustedDate = formatDateOnly(cursor);
+            } else {
+                adjustedDate = schedule.available_date;
+            }
+            if (!adjustedDate || adjustedDate < today) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: 'The assigned clinic schedule is in the past. Choose an upcoming schedule' });
+            }
+            const restrictionError = scheduleRestrictionError(type.scheduling_restrictions, {
+                date: adjustedDate, staffId: schedule.staff_id, today
+            });
+            if (restrictionError) {
+                await client.query('ROLLBACK');
+                return res.status(409).json({ error: restrictionError });
+            }
+            // Nearest available grid slot to the staff-chosen time (defaults
+            // to the schedule start), validated like a normal booking.
+            const durationSeconds = type.duration_minutes * 60;
+            const windowStart = timeToSeconds(schedule.start_time);
+            const windowEnd = timeToSeconds(schedule.end_time);
+            const requestedSeconds = isValidTime(appointment_time) ? timeToSeconds(appointment_time) : windowStart;
+            const candidates = [];
+            for (let t = windowStart; t + durationSeconds <= windowEnd; t += durationSeconds) candidates.push(t);
+            candidates.sort((a, b) => (Math.abs(a - requestedSeconds) - Math.abs(b - requestedSeconds)) || (a - b));
+            let occupancyError = null;
+            for (const candidate of candidates) {
+                const candidateTime = formatTime(candidate);
+                if (!(await validateClinicWindow(client, adjustedDate, candidateTime, formatTime(candidate + durationSeconds)))) {
+                    occupancyError = { error: 'That time is outside clinic hours. Choose another schedule or time', status: 409 };
+                    continue;
+                }
+                occupancyError = await validateSlotOccupancy(client, {
+                    scheduleId: schedule.id, staffId: schedule.staff_id, userId: followUp.requested_by,
+                    appointmentTypeId: original.rows[0].appointment_type_id, date: adjustedDate,
+                    time: candidateTime, durationMinutes: type.duration_minutes, capacity: type.capacity_per_slot
+                });
+                if (!occupancyError) {
+                    const { rows: inserted } = await client.query(
+                        `INSERT INTO appointments (reference_number, user_id, schedule_id, appointment_type_id,
+                            appointment_date, appointment_time, reason, additional_information, status)
+                         VALUES ($1, $2, $3, $4, $5::date, $6::time, $7, $8::jsonb, 'confirmed')
+                         RETURNING id, reference_number, appointment_date::text AS appointment_date,
+                                   appointment_time::text AS appointment_time, status, schedule_id`,
+                        [appointmentReference(), followUp.requested_by, schedule.id, original.rows[0].appointment_type_id,
+                            adjustedDate, candidateTime,
+                            `Follow-up appointment${followUp.recommendation ? `: ${followUp.recommendation}` : ''}`.slice(0, 1000),
+                            JSON.stringify({ request_kind: 'follow_up', follow_up_id: followUp.id, original_appointment_id: followUp.appointment_id })]
+                    );
+                    createdAppointment = inserted[0];
+                    await recordAppointmentEvent(client, {
+                        appointmentId: createdAppointment.id, previousStatus: null, newStatus: 'confirmed',
+                        actorId: req.user.id, actorRole: req.user.role,
+                        reason: 'Follow-up request accepted; clinic schedule assigned',
+                        metadata: { follow_up_id: followUp.id, original_appointment_id: followUp.appointment_id }
+                    });
+                    break;
+                }
+            }
+            if (!createdAppointment) {
+                await client.query('ROLLBACK');
+                return res.status(occupancyError?.status || 409).json({ error: occupancyError?.error || 'No available slot remains on the assigned clinic schedule' });
+            }
+        } else if (status === 'scheduled') {
             const linked = await client.query(
                 `SELECT id FROM appointments WHERE id=$1 AND user_id=$2 AND status IN ('pending','confirmed') AND id<>$3`,
                 [Number(related_appointment_id), current.rows[0].requested_by, current.rows[0].appointment_id]
             );
             if (!linked.rows[0]) {
                 await client.query('ROLLBACK');
-                return res.status(400).json({ error: 'Choose an existing pending or confirmed appointment owned by this student; follow-up never books automatically' });
+                return res.status(400).json({ error: 'Choose an available clinic schedule, or an existing pending or confirmed appointment owned by this student' });
             }
         }
         const { rows } = await client.query(
             `UPDATE appointment_follow_ups SET status=$1, related_appointment_id=$2, reviewed_by=$3,
                 review_reason=$4, updated_at=CURRENT_TIMESTAMP WHERE id=$5 RETURNING *`,
-            [status, status === 'scheduled' ? Number(related_appointment_id) : null, req.user.id,
+            [status, status === 'scheduled' ? (createdAppointment ? createdAppointment.id : Number(related_appointment_id)) : null, req.user.id,
                 optionalText(reason), Number(req.params.id)]
         );
         await client.query(
@@ -4302,13 +4499,15 @@ app.patch('/api/admin/follow-ups/:id', authenticateToken, authorizeRole(['admin'
             [req.user.id, req.user.role, JSON.stringify({ follow_up_id: rows[0].id, appointment_id: rows[0].appointment_id, status, reason: optionalText(reason) })]
         );
         await createNotification(client, {
-            userId: rows[0].requested_by, appointmentId: rows[0].appointment_id, type: `follow_up_${status}`,
-            title: status === 'scheduled' ? 'Follow-up appointment linked' : 'Follow-up request declined',
-            message: status === 'scheduled' ? 'The clinic linked your request to an existing appointment. View Appointments for details.' : 'The clinic declined your follow-up request.',
+            userId: rows[0].requested_by, appointmentId: rows[0].related_appointment_id || rows[0].appointment_id, type: `follow_up_${status}`,
+            title: status === 'scheduled' ? 'Follow-up appointment scheduled' : 'Follow-up request declined',
+            message: status === 'scheduled'
+                ? 'The clinic accepted your follow-up request and scheduled an appointment for you. View Appointments for details.'
+                : 'The clinic declined your follow-up request.',
             dedupeKey: `follow-up:${rows[0].id}:${status}:student:${rows[0].requested_by}`
         });
         await client.query('COMMIT');
-        res.json({ follow_up: rows[0] });
+        res.json({ follow_up: rows[0], ...(createdAppointment ? { appointment: createdAppointment } : {}) });
     } catch (error) {
         await client.query('ROLLBACK').catch(() => {});
         handleError(res, 'Reviewing follow-up request', error);

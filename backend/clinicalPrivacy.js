@@ -4,7 +4,8 @@
 // reads are audit-logged by callers via auditClinicalRecordRead.
 export const getAdminAppointments = async (queryable) => {
     const { rows } = await queryable.query(
-        `SELECT a.id, a.reference_number, a.user_id,
+        `SELECT a.id, a.reference_number, a.user_id, a.schedule_id,
+                ss.user_id AS assigned_staff_id,
                 a.appointment_date, a.appointment_time,
                 a.reason, a.additional_information,
                 a.status, a.created_at, a.updated_at,

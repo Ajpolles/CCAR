@@ -62,6 +62,18 @@ const isAppointmentNotification = (notification) => (
     /appointment|booking|schedule|reschedule|waitlist|follow_up|advance|reminder/.test(String(notification.type || '').toLowerCase())
 );
 
+// Consultation-record notifications (e.g. record_finalized) point the
+// student at My Health Records, not their appointment schedule.
+const isRecordNotification = (notification) => (
+    /record/.test(String(notification?.type || '').toLowerCase())
+);
+
+const recordPathFor = (notification) => (
+    notification?.appointment_id != null
+        ? `/student/records?appointment_id=${notification.appointment_id}`
+        : '/student/records'
+);
+
 const FILTERS = [
     { id: 'all', label: 'All' },
     { id: 'unread', label: 'Unread' },
@@ -258,9 +270,12 @@ export default function Notifications() {
                         <ul className="ntf-list">
                             {visibleNotifications.map(notification => {
                                 const { tone, Icon } = notificationTone(notification.type);
+                                const isRecord = user?.role === 'student' && isRecordNotification(notification);
                                 const actionLabel = String(notification.type || '').toLowerCase().includes('information_requested')
                                     ? 'Answer Question'
-                                    : notification.appointment_id != null ? 'View appointment' : null;
+                                    : isRecord ? 'View record'
+                                        : notification.appointment_id != null ? 'View appointment' : null;
+                                const actionPath = isRecord ? recordPathFor(notification) : appointmentsPath;
                                 return (
                                     <li key={notification.id} className={`ntf-card-item${notification.is_read ? ' is-read' : ' is-unread'}`}>
                                         <button
@@ -289,7 +304,7 @@ export default function Notifications() {
                                                     <button
                                                         type="button"
                                                         className="ntf-action-link"
-                                                        onClick={(event) => { event.stopPropagation(); navigate(appointmentsPath); }}
+                                                        onClick={(event) => { event.stopPropagation(); navigate(actionPath); }}
                                                         aria-label={`${actionLabel}: ${notification.title}`}
                                                     >
                                                         {actionLabel} →
@@ -377,6 +392,15 @@ export default function Notifications() {
                             </dl>
                         </div>
                         <div className="ntf-modal-footer">
+                            {user?.role === 'student' && isRecordNotification(selected) && (
+                                <button
+                                    type="button"
+                                    className="ntf-mark-read-btn"
+                                    onClick={() => navigate(recordPathFor(selected))}
+                                >
+                                    View record
+                                </button>
+                            )}
                             {!selected.is_read && (
                                 <button
                                     type="button"
